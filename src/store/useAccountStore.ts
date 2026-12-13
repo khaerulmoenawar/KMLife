@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { Language } from '@/types/story';
 import { ArchivedLifeSummary, LifeSaveSlot } from '@/life/types';
 import {
+  AccountAuthErrorCode,
   AccountCloudSavePayload,
   AuthenticatedAccount,
   loginPlayerAccount,
@@ -17,6 +18,14 @@ import { soundEngine } from '@/engine/audio';
 export type AccountModalTab = 'login' | 'register';
 export type AccountSyncStatus = 'idle' | 'syncing' | 'synced' | 'local';
 
+function safePlaySound(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // Ignore strict mobile WebView / AudioContext unlock errors
+  }
+}
+
 /**
  * Snapshots all 3 Life Save Slots, stamps, dynasty/archived lives, and Story archive
  * into a single portable payload for zero-loss Guest->Account linking and cross-device cloud sync.
@@ -25,11 +34,18 @@ export function buildAccountCloudSavePayload(): AccountCloudSavePayload {
   const lifeStore = useLifeStore.getState();
   const gameStore = useGameStore.getState();
 
-  // Ensure the active life is mirrored into its slot
-  const mergedSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = { ...lifeStore.saveSlots };
+  const activeSlotId: 1 | 2 | 3 =
+    lifeStore.activeSlotId === 1 || lifeStore.activeSlotId === 2 || lifeStore.activeSlotId === 3
+      ? lifeStore.activeSlotId
+      : 1;
+
+  // Ensure the active life is mirrored into its slot safely
+  const mergedSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {
+    ...(lifeStore.saveSlots && typeof lifeStore.saveSlots === 'object' ? lifeStore.saveSlots : {}),
+  };
   if (lifeStore.life) {
-    mergedSlots[lifeStore.activeSlotId] = {
-      slotId: lifeStore.activeSlotId,
+    mergedSlots[activeSlotId] = {
+      slotId: activeSlotId,
       savedAt: new Date().toISOString(),
       life: lifeStore.life,
     };
@@ -39,18 +55,18 @@ export function buildAccountCloudSavePayload(): AccountCloudSavePayload {
     v: 1,
     savedAt: new Date().toISOString(),
     life: {
-      activeSlotId: lifeStore.activeSlotId,
+      activeSlotId,
       saveSlots: mergedSlots,
-      archivedLives: lifeStore.archivedLives,
-      allUnlockedStamps: lifeStore.allUnlockedStamps,
-      totalLivesStarted: lifeStore.totalLivesStarted,
+      archivedLives: Array.isArray(lifeStore.archivedLives) ? lifeStore.archivedLives : [],
+      allUnlockedStamps: Array.isArray(lifeStore.allUnlockedStamps) ? lifeStore.allUnlockedStamps : [],
+      totalLivesStarted: typeof lifeStore.totalLivesStarted === 'number' ? lifeStore.totalLivesStarted : 0,
     },
     story: {
-      unlockedEndings: gameStore.unlockedEndings,
-      discoveredNodes: gameStore.discoveredNodes,
-      discoveredKeepsakes: gameStore.discoveredKeepsakes,
-      dailyCompletedDates: gameStore.dailyCompletedDates,
-      totalRuns: gameStore.completedRuns.length,
+      unlockedEndings: gameStore.unlockedEndings ?? {},
+      discoveredNodes: gameStore.discoveredNodes ?? {},
+      discoveredKeepsakes: Array.isArray(gameStore.discoveredKeepsakes) ? gameStore.discoveredKeepsakes : [],
+      dailyCompletedDates: Array.isArray(gameStore.dailyCompletedDates) ? gameStore.dailyCompletedDates : [],
+      totalRuns: Array.isArray(gameStore.completedRuns) ? gameStore.completedRuns.length : 0,
     },
   };
 }
@@ -80,16 +96,23 @@ export function mergeCloudPayloadIntoLocalStores(
   const localLife = useLifeStore.getState();
   const localGame = useGameStore.getState();
 
-  const localSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = { ...localLife.saveSlots };
+  const localActiveSlot: 1 | 2 | 3 =
+    localLife.activeSlotId === 1 || localLife.activeSlotId === 2 || localLife.activeSlotId === 3
+      ? localLife.activeSlotId
+      : 1;
+
+  const localSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {
+    ...(localLife.saveSlots && typeof localLife.saveSlots === 'object' ? localLife.saveSlots : {}),
+  };
   if (localLife.life) {
-    localSlots[localLife.activeSlotId] = {
-      slotId: localLife.activeSlotId,
+    localSlots[localActiveSlot] = {
+      slotId: localActiveSlot,
       savedAt: new Date().toISOString(),
       life: localLife.life,
     };
   }
 
-  const remoteSlots = remote.life.saveSlots ?? {};
+  const remoteSlots = remote.life.saveSlots && typeof remote.life.saveSlots === 'object' ? remote.life.saveSlots : {};
   const mergedSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {};
   let hadExtraLocalData = false;
 
@@ -97,7 +120,6 @@ export function mergeCloudPayloadIntoLocalStores(
     const rSlot = remoteSlots[slotId];
     const lSlot = localSlots[slotId];
     if (rSlot && lSlot) {
-      // Prefer whichever slot has the newer timestamp (or higher age if same lifeId)
       const rTime = Date.parse(rSlot.savedAt) || 0;
       const lTime = Date.parse(lSlot.savedAt) || 0;
       if (lTime > rTime + 1500) {
@@ -114,15 +136,19 @@ export function mergeCloudPayloadIntoLocalStores(
     }
   }
 
+  const localStamps = Array.isArray(localLife.allUnlockedStamps) ? localLife.allUnlockedStamps : [];
   const mergedStamps = Array.from(
-    new Set([...(remote.life.allUnlockedStamps ?? []), ...localLife.allUnlockedStamps])
+    new Set([...(Array.isArray(remote.life.allUnlockedStamps) ? remote.life.allUnlockedStamps : []), ...localStamps])
   );
   if (mergedStamps.length > (remote.life.allUnlockedStamps?.length ?? 0)) {
     hadExtraLocalData = true;
   }
 
   const archivedMap = new Map<string, ArchivedLifeSummary>();
-  for (const item of [...(remote.life.archivedLives ?? []), ...localLife.archivedLives]) {
+  for (const item of [
+    ...(Array.isArray(remote.life.archivedLives) ? remote.life.archivedLives : []),
+    ...(Array.isArray(localLife.archivedLives) ? localLife.archivedLives : []),
+  ]) {
     if (item && item.id) archivedMap.set(item.id, item);
   }
   const mergedArchived = Array.from(archivedMap.values()).slice(0, 40);
@@ -133,8 +159,8 @@ export function mergeCloudPayloadIntoLocalStores(
   const targetSlotId: 1 | 2 | 3 =
     mergedSlots[remote.life.activeSlotId]
       ? remote.life.activeSlotId
-      : mergedSlots[localLife.activeSlotId]
-      ? localLife.activeSlotId
+      : mergedSlots[localActiveSlot]
+      ? localActiveSlot
       : ([1, 2, 3] as const).find((id) => Boolean(mergedSlots[id])) ?? 1;
 
   const targetLife = mergedSlots[targetSlotId]?.life ?? null;
@@ -145,23 +171,23 @@ export function mergeCloudPayloadIntoLocalStores(
     life: targetLife,
     archivedLives: mergedArchived,
     allUnlockedStamps: mergedStamps,
-    totalLivesStarted: Math.max(remote.life.totalLivesStarted ?? 0, localLife.totalLivesStarted),
+    totalLivesStarted: Math.max(remote.life.totalLivesStarted ?? 0, localLife.totalLivesStarted ?? 0),
   });
 
   if (remote.story) {
     const mergedEndings = mergeRecordOfArrays(
       remote.story.unlockedEndings ?? {},
-      localGame.unlockedEndings
+      localGame.unlockedEndings ?? {}
     );
     const mergedNodes = mergeRecordOfArrays(
       remote.story.discoveredNodes ?? {},
-      localGame.discoveredNodes
+      localGame.discoveredNodes ?? {}
     );
     const mergedKeepsakes = Array.from(
-      new Set([...(remote.story.discoveredKeepsakes ?? []), ...localGame.discoveredKeepsakes])
+      new Set([...(remote.story.discoveredKeepsakes ?? []), ...(localGame.discoveredKeepsakes ?? [])])
     );
     const mergedDaily = Array.from(
-      new Set([...(remote.story.dailyCompletedDates ?? []), ...localGame.dailyCompletedDates])
+      new Set([...(remote.story.dailyCompletedDates ?? []), ...(localGame.dailyCompletedDates ?? [])])
     );
 
     useGameStore.setState({
@@ -181,6 +207,7 @@ interface AccountStoreState {
   modalOpen: boolean;
   modalTab: AccountModalTab;
   isSubmitting: boolean;
+  errorCode: AccountAuthErrorCode | null;
   errorMessage: string | null;
   syncStatus: AccountSyncStatus;
   lastSyncedAt: string | null;
@@ -206,148 +233,196 @@ export const useAccountStore = create<AccountStoreState>((set, get) => ({
   modalOpen: false,
   modalTab: 'login',
   isSubmitting: false,
+  errorCode: null,
   errorMessage: null,
   syncStatus: 'idle',
   lastSyncedAt: null,
 
   openModal: (tab) => {
-    soundEngine.playCardSlide();
+    safePlaySound(() => soundEngine.playCardSlide());
     set((s) => ({
       modalOpen: true,
       modalTab: tab ?? s.modalTab,
+      errorCode: null,
       errorMessage: null,
     }));
   },
 
-  closeModal: () => set({ modalOpen: false, errorMessage: null }),
+  closeModal: () => set({ modalOpen: false, errorCode: null, errorMessage: null }),
 
   setModalTab: (tab) => {
-    soundEngine.playClick();
-    set({ modalTab: tab, errorMessage: null });
+    safePlaySound(() => soundEngine.playClick());
+    set({ modalTab: tab, errorCode: null, errorMessage: null });
   },
 
-  clearError: () => set({ errorMessage: null }),
+  clearError: () => set({ errorCode: null, errorMessage: null }),
 
   restoreSession: async () => {
-    const res = await restorePlayerAccountSession();
-    if (res.ok && res.account) {
-      set({
-        account: res.account,
-        hydrated: true,
-        syncStatus: res.account.isLive ? 'synced' : 'local',
-        lastSyncedAt: res.account.updatedAt,
-      });
-      if (res.savePayload) {
-        const { hadExtraLocalData } = mergeCloudPayloadIntoLocalStores(res.savePayload);
-        if (hadExtraLocalData) {
-          void get().syncNow();
+    try {
+      const res = await restorePlayerAccountSession();
+      if (res.ok && res.account) {
+        set({
+          account: res.account,
+          hydrated: true,
+          syncStatus: res.account.isLive ? 'synced' : 'local',
+          lastSyncedAt: res.account.updatedAt,
+        });
+        if (res.savePayload) {
+          const { hadExtraLocalData } = mergeCloudPayloadIntoLocalStores(res.savePayload);
+          if (hadExtraLocalData) {
+            void get().syncNow();
+          }
         }
+        attachAutoCloudSync();
+      } else {
+        set({ account: null, hydrated: true, syncStatus: 'idle' });
       }
-      attachAutoCloudSync();
-    } else {
+    } catch {
       set({ account: null, hydrated: true, syncStatus: 'idle' });
     }
   },
 
   register: async (username, password, lang) => {
-    set({ isSubmitting: true, errorMessage: null });
-    // Capture ALL existing Guest localStorage progress so zero progress is lost!
-    const guestSnapshot = buildAccountCloudSavePayload();
-    const res = await registerPlayerAccount(username, password, guestSnapshot, lang);
+    set({ isSubmitting: true, errorCode: null, errorMessage: null });
+    try {
+      const guestSnapshot = buildAccountCloudSavePayload();
+      const res = await registerPlayerAccount(username, password, guestSnapshot, lang);
 
-    if (!res.ok || !res.account) {
+      if (!res.ok || !res.account) {
+        set({
+          isSubmitting: false,
+          errorCode: res.code ?? 'NETWORK_ERROR',
+          errorMessage: res.message ?? (lang === 'id' ? 'Gagal membuat akun.' : 'Failed to create account.'),
+        });
+        return false;
+      }
+
+      safePlaySound(() => soundEngine.playMemoryUnlock());
+      useGameStore.setState({ playerName: `@${res.account.username}` });
+      set({
+        account: res.account,
+        hydrated: true,
+        isSubmitting: false,
+        errorCode: null,
+        errorMessage: null,
+        modalOpen: false,
+        syncStatus: res.account.isLive ? 'synced' : 'local',
+        lastSyncedAt: res.account.updatedAt ?? new Date().toISOString(),
+      });
+      attachAutoCloudSync();
+      useLifeStore
+        .getState()
+        .pushToast(
+          res.account.isLive
+            ? `Akun @${res.account.username} aktif! Progresmu otomatis tersinkronisasi ke cloud.`
+            : `Akun @${res.account.username} aktif (tersimpan lokal di perangkat ini).`,
+          res.account.isLive
+            ? `Account @${res.account.username} created! Your progress is now cloud-synced.`
+            : `Account @${res.account.username} created (saved locally on this device).`,
+          'success'
+        );
+      return true;
+    } catch {
       set({
         isSubmitting: false,
-        errorMessage: res.message ?? (lang === 'id' ? 'Gagal membuat akun.' : 'Failed to create account.'),
+        errorCode: 'NETWORK_ERROR',
+        errorMessage:
+          lang === 'id'
+            ? 'Terjadi kendala saat membuat akun. Coba lagi sebentar ya.'
+            : 'Something went wrong while creating your account. Please try again.',
       });
       return false;
     }
-
-    soundEngine.playMemoryUnlock();
-    useGameStore.setState({ playerName: `@${res.account.username}` });
-    set({
-      account: res.account,
-      hydrated: true,
-      isSubmitting: false,
-      errorMessage: null,
-      modalOpen: false,
-      syncStatus: res.account.isLive ? 'synced' : 'local',
-      lastSyncedAt: res.account.updatedAt ?? new Date().toISOString(),
-    });
-    attachAutoCloudSync();
-    useLifeStore
-      .getState()
-      .pushToast(
-        `Akun @${res.account.username} aktif! Progresmu otomatis tersinkronisasi.`,
-        `Account @${res.account.username} created! Your progress is now cloud-synced.`,
-        'success'
-      );
-    return true;
   },
 
   login: async (username, password, lang) => {
-    set({ isSubmitting: true, errorMessage: null });
-    const res = await loginPlayerAccount(username, password, lang);
+    set({ isSubmitting: true, errorCode: null, errorMessage: null });
+    try {
+      const res = await loginPlayerAccount(username, password, lang);
 
-    if (!res.ok || !res.account) {
+      if (!res.ok || !res.account) {
+        set({
+          isSubmitting: false,
+          errorCode: res.code ?? 'INVALID_CREDENTIALS',
+          errorMessage:
+            res.message ?? (lang === 'id' ? 'Username atau password salah.' : 'Invalid username or password.'),
+        });
+        return false;
+      }
+
+      safePlaySound(() => soundEngine.playMemoryUnlock());
+      const { hadExtraLocalData } = mergeCloudPayloadIntoLocalStores(res.savePayload);
+      useGameStore.setState({ playerName: `@${res.account.username}` });
+
+      set({
+        account: res.account,
+        hydrated: true,
+        isSubmitting: false,
+        errorCode: null,
+        errorMessage: null,
+        modalOpen: false,
+        syncStatus: res.account.isLive ? 'synced' : 'local',
+        lastSyncedAt: res.account.updatedAt ?? new Date().toISOString(),
+      });
+      attachAutoCloudSync();
+
+      if (hadExtraLocalData) {
+        void get().syncNow();
+      }
+
+      useLifeStore
+        .getState()
+        .pushToast(
+          `Selamat datang kembali, @${res.account.username}!`,
+          `Welcome back, @${res.account.username}!`,
+          'success'
+        );
+      return true;
+    } catch {
       set({
         isSubmitting: false,
-        errorMessage: res.message ?? (lang === 'id' ? 'Username atau password salah.' : 'Invalid username or password.'),
+        errorCode: 'NETWORK_ERROR',
+        errorMessage:
+          lang === 'id'
+            ? 'Terjadi kendala saat masuk. Coba lagi atau buat akun baru.'
+            : 'Something went wrong while signing in. Please try again.',
       });
       return false;
     }
-
-    soundEngine.playMemoryUnlock();
-    const { hadExtraLocalData } = mergeCloudPayloadIntoLocalStores(res.savePayload);
-    useGameStore.setState({ playerName: `@${res.account.username}` });
-
-    set({
-      account: res.account,
-      hydrated: true,
-      isSubmitting: false,
-      errorMessage: null,
-      modalOpen: false,
-      syncStatus: res.account.isLive ? 'synced' : 'local',
-      lastSyncedAt: res.account.updatedAt ?? new Date().toISOString(),
-    });
-    attachAutoCloudSync();
-
-    if (hadExtraLocalData) {
-      void get().syncNow();
-    }
-
-    useLifeStore
-      .getState()
-      .pushToast(
-        `Selamat datang kembali, @${res.account.username}!`,
-        `Welcome back, @${res.account.username}!`,
-        'success'
-      );
-    return true;
   },
 
   syncNow: async () => {
     const acc = get().account;
     if (!acc) return false;
     set({ syncStatus: 'syncing' });
-    const payload = buildAccountCloudSavePayload();
-    const res = await syncPlayerAccountSave(acc, payload);
-    set({
-      syncStatus: res.ok ? (res.isLive ? 'synced' : 'local') : 'local',
-      lastSyncedAt: res.updatedAt ?? get().lastSyncedAt,
-    });
-    return res.ok;
+    try {
+      const payload = buildAccountCloudSavePayload();
+      const res = await syncPlayerAccountSave(acc, payload);
+      set({
+        syncStatus: res.ok ? (res.isLive ? 'synced' : 'local') : 'local',
+        lastSyncedAt: res.updatedAt ?? get().lastSyncedAt,
+      });
+      return res.ok;
+    } catch {
+      set({ syncStatus: 'local' });
+      return false;
+    }
   },
 
   signOut: async (lang) => {
     const acc = get().account;
-    await logoutPlayerAccount(acc);
-    soundEngine.playClick();
+    try {
+      await logoutPlayerAccount(acc);
+    } catch {
+      // ignore network signout failure
+    }
+    safePlaySound(() => soundEngine.playClick());
     set({
       account: null,
       modalOpen: false,
       syncStatus: 'idle',
       lastSyncedAt: null,
+      errorCode: null,
       errorMessage: null,
     });
     useLifeStore

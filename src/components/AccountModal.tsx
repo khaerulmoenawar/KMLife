@@ -32,6 +32,7 @@ export function AccountModal() {
   const modalOpen = useAccountStore((s) => s.modalOpen);
   const modalTab = useAccountStore((s) => s.modalTab);
   const isSubmitting = useAccountStore((s) => s.isSubmitting);
+  const errorCode = useAccountStore((s) => s.errorCode);
   const errorMessage = useAccountStore((s) => s.errorMessage);
   const syncStatus = useAccountStore((s) => s.syncStatus);
   const lastSyncedAt = useAccountStore((s) => s.lastSyncedAt);
@@ -44,6 +45,7 @@ export function AccountModal() {
   const signOut = useAccountStore((s) => s.signOut);
 
   const life = useLifeStore((s) => s.life);
+  const activeSlotId = useLifeStore((s) => s.activeSlotId);
   const saveSlots = useLifeStore((s) => s.saveSlots);
   const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
   const archivedLives = useLifeStore((s) => s.archivedLives);
@@ -73,11 +75,24 @@ export function AccountModal() {
 
   if (!modalOpen || typeof document === 'undefined') return null;
 
+  const safeSlots = saveSlots && typeof saveSlots === 'object' ? saveSlots : {};
+  const safeStamps = Array.isArray(allUnlockedStamps) ? allUnlockedStamps : [];
+  const safeArchived = Array.isArray(archivedLives) ? archivedLives : [];
+
   const filledSlotCount = ([1, 2, 3] as const).filter(
-    (id) => Boolean(saveSlots[id]?.life) || (life !== null && useLifeStore.getState().activeSlotId === id)
+    (id) => Boolean(safeSlots[id]?.life) || (life !== null && activeSlotId === id)
   ).length;
 
   const displayedError = localError || errorMessage;
+  const cleanPreviewUsername = username.trim().replace(/^@+/, '');
+  const canQuickRegisterFromLogin =
+    modalTab === 'login' &&
+    (errorCode === 'ACCOUNT_NOT_FOUND' || errorCode === 'CLOUD_UNREACHABLE_LOGIN') &&
+    validateUsernameInput(username).ok &&
+    validatePasswordInput(password).ok;
+
+  const hasEmailOrSpaceWarning =
+    username.includes(' ') || (username.includes('@') && username.indexOf('@') > 0);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -88,8 +103,8 @@ export function AccountModal() {
       if (!uRes.ok) {
         setLocalError(
           lang === 'id'
-            ? 'Username harus 3–20 karakter (huruf, angka, atau garis bawah _).'
-            : 'Username must be 3–20 characters (letters, numbers, or underscore _).'
+            ? 'Username harus 3–20 karakter tanpa spasi/email (huruf, angka, atau _). Contoh: khaerul_km'
+            : 'Username must be 3–20 characters without spaces/email (letters, numbers, or _). Example: khaerul_km'
         );
         return;
       }
@@ -117,6 +132,15 @@ export function AccountModal() {
         setUsername('');
         setPassword('');
       }
+    }
+  };
+
+  const handleQuickRegister = async () => {
+    setLocalError(null);
+    const ok = await register(username, password, lang);
+    if (ok) {
+      setUsername('');
+      setPassword('');
     }
   };
 
@@ -206,7 +230,7 @@ export function AccountModal() {
                   </div>
                 </div>
                 <span className="shrink-0 rounded-full bg-white border border-[#A7F3D0] px-2.5 py-1 font-mono text-[10px] font-extrabold text-[#047857]">
-                  VERIFIED
+                  {account.isLive ? 'VERIFIED' : 'LOCAL'}
                 </span>
               </div>
 
@@ -235,7 +259,7 @@ export function AccountModal() {
               <div className="rounded-2xl border border-[#E8E4DC] bg-[#FAF8F5] p-3">
                 <Award className="mx-auto h-4 w-4 text-[#F59E0B]" />
                 <p className="mt-1 font-mono text-sm font-extrabold text-[#18181B] tabular-nums">
-                  {allUnlockedStamps.length}/32
+                  {safeStamps.length}/32
                 </p>
                 <p className="font-mono text-[9px] font-bold uppercase text-[#71717A]">
                   {lang === 'id' ? 'Stempel' : 'Stamps'}
@@ -244,7 +268,7 @@ export function AccountModal() {
               <div className="rounded-2xl border border-[#E8E4DC] bg-[#FAF8F5] p-3">
                 <GitBranch className="mx-auto h-4 w-4 text-[#8B5CF6]" />
                 <p className="mt-1 font-mono text-sm font-extrabold text-[#18181B] tabular-nums">
-                  {archivedLives.length}
+                  {safeArchived.length}
                 </p>
                 <p className="font-mono text-[9px] font-bold uppercase text-[#71717A]">
                   {lang === 'id' ? 'Arsip Dinasti' : 'Dynasty'}
@@ -308,13 +332,13 @@ export function AccountModal() {
             </div>
 
             {/* Guest-to-Account Linking Assurance Banner */}
-            {modalTab === 'register' && (filledSlotCount > 0 || allUnlockedStamps.length > 0) && (
+            {modalTab === 'register' && (filledSlotCount > 0 || safeStamps.length > 0) && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5]/80 p-3 text-xs text-[#065F46]">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#10B981]" />
                 <span>
                   {lang === 'id'
-                    ? `Progres Mode Tamu (${filledSlotCount} slot hidup, ${allUnlockedStamps.length} stempel) akan otomatis tertaut ke akun barumu tanpa hilang.`
-                    : `Your Guest progress (${filledSlotCount} save slots, ${allUnlockedStamps.length} stamps) will automatically link to your new account with zero loss.`}
+                    ? `Progres Mode Tamu (${filledSlotCount} slot hidup, ${safeStamps.length} stempel) akan otomatis tertaut ke akun barumu tanpa hilang.`
+                    : `Your Guest progress (${filledSlotCount} save slots, ${safeStamps.length} stamps) will automatically link to your new account with zero loss.`}
                 </span>
               </div>
             )}
@@ -347,8 +371,16 @@ export function AccountModal() {
                     className="min-h-[48px] w-full rounded-2xl border-[1.5px] border-[#E8E4DC] bg-[#FAF8F5] py-2.5 pr-3.5 pl-10 text-sm font-semibold text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#3B82F6] focus:bg-white focus:outline-none"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-[#71717A]">
-                  {lang === 'id'
+                <p
+                  className={`mt-1 text-[11px] ${
+                    hasEmailOrSpaceWarning ? 'font-bold text-[#D97706]' : 'text-[#71717A]'
+                  }`}
+                >
+                  {hasEmailOrSpaceWarning
+                    ? lang === 'id'
+                      ? 'Tidak perlu pakai email atau spasi — cukup username pendek seperti khaerul_km.'
+                      : 'No email or spaces needed — just a short handle like khaerul_km.'
+                    : lang === 'id'
                     ? '3–20 karakter: huruf, angka, atau garis bawah (_).'
                     : '3–20 characters: letters, numbers, or underscore (_).'}
                 </p>
@@ -393,10 +425,40 @@ export function AccountModal() {
                 <div
                   id="auth-error-banner"
                   role="alert"
-                  className="flex items-start gap-2 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 text-xs font-bold text-[#BE123C]"
+                  className="space-y-2.5 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-3 text-xs font-bold text-[#BE123C]"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{displayedError}</span>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{displayedError}</span>
+                  </div>
+
+                  {canQuickRegisterFromLogin && (
+                    <button
+                      id="btn-quick-register-from-login"
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleQuickRegister()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 py-2 text-xs font-extrabold text-white transition hover:bg-[#27272A]"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'id'
+                          ? `Buat Akun "@${cleanPreviewUsername}" Sekarang →`
+                          : `Create "@${cleanPreviewUsername}" Account Now →`}
+                      </span>
+                    </button>
+                  )}
+
+                  {modalTab === 'register' && errorCode === 'USERNAME_TAKEN' && (
+                    <button
+                      type="button"
+                      onClick={() => setModalTab('login')}
+                      className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#FECDD3] bg-white px-3 py-1.5 text-xs font-extrabold text-[#18181B]"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>{lang === 'id' ? 'Pindah ke Tab Masuk →' : 'Switch to Log In →'}</span>
+                    </button>
+                  )}
                 </div>
               )}
 

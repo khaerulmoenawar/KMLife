@@ -393,7 +393,7 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
                 : 'Run up to 3 parallel lives simultaneously — corporate ladder in Slot 1, founder in Slot 2, and daily challenge in Slot 3.'}
             </p>
             {([1, 2, 3] as const).map((slotId) => {
-              const slot = saveSlots[slotId];
+              const slot = (saveSlots ?? {})[slotId];
               const isCurrent = activeSlotId === slotId;
               const slotLife = isCurrent ? life : slot?.life ?? null;
               return (

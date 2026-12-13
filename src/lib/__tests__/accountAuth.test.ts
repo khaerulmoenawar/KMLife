@@ -50,7 +50,8 @@ describe('ItsLife Username & Password Auth', () => {
     expect(validatePasswordInput('12345').code).toBe('WEAK_PASSWORD');
     expect(validatePasswordInput('secret123').ok).toBe(true);
     expect(formatAuthError('USERNAME_TAKEN', 'id')).toContain('Username sudah dipakai');
-    expect(formatAuthError('INVALID_CREDENTIALS', 'en')).toContain('Invalid username or password');
+    expect(formatAuthError('INVALID_CREDENTIALS', 'en')).toContain('Incorrect password');
+    expect(formatAuthError('ACCOUNT_NOT_FOUND', 'id')).toContain('belum terdaftar');
   });
 
   it('registers, enforces case-insensitive uniqueness, persists session, syncs saves, and revokes on logout', async () => {
@@ -72,6 +73,11 @@ describe('ItsLife Username & Password Auth', () => {
         totalRuns: 1,
       },
     };
+
+    // Unregistered username returns ACCOUNT_NOT_FOUND cleanly
+    const notFound = await loginPlayerAccount('never_registered_user', 'secret123', 'id');
+    expect(notFound.ok).toBe(false);
+    expect(notFound.code).toBe('ACCOUNT_NOT_FOUND');
 
     const reg = await registerPlayerAccount('Khaerul_KM', 'strongPass1', initialSave, 'id');
     expect(reg.ok).toBe(true);

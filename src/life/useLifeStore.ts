@@ -2376,6 +2376,21 @@ export const useLifeStore = create<LifeStoreState>()(
         allUnlockedStamps: s.allUnlockedStamps,
         totalLivesStarted: s.totalLivesStarted,
       }),
+      merge: (persisted, current) => {
+        const p = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<LifeStoreState>;
+        const activeSlotId: 1 | 2 | 3 =
+          p.activeSlotId === 1 || p.activeSlotId === 2 || p.activeSlotId === 3 ? p.activeSlotId : 1;
+        const saveSlots = p.saveSlots && typeof p.saveSlots === 'object' ? p.saveSlots : {};
+        return {
+          ...current,
+          ...p,
+          activeSlotId,
+          saveSlots,
+          archivedLives: Array.isArray(p.archivedLives) ? p.archivedLives : [],
+          allUnlockedStamps: Array.isArray(p.allUnlockedStamps) ? p.allUnlockedStamps : [],
+          totalLivesStarted: typeof p.totalLivesStarted === 'number' ? p.totalLivesStarted : 0,
+        };
+      },
     }
   )
 );

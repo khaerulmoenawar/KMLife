@@ -13,27 +13,37 @@ export type AccountAuthErrorCode =
   | 'INVALID_USERNAME'
   | 'WEAK_PASSWORD'
   | 'USERNAME_TAKEN'
+  | 'ACCOUNT_NOT_FOUND'
   | 'INVALID_CREDENTIALS'
+  | 'CLOUD_UNREACHABLE_LOGIN'
   | 'INVALID_SESSION'
   | 'PAYLOAD_TOO_LARGE'
   | 'NETWORK_ERROR';
 
 export const AUTH_ERROR_COPY: Record<AccountAuthErrorCode, LocalizedText> = {
   INVALID_USERNAME: {
-    id: 'Username harus 3–20 karakter (huruf, angka, atau garis bawah _).',
-    en: 'Username must be 3–20 characters (letters, numbers, or underscore _).',
+    id: 'Username harus 3–20 karakter tanpa spasi/email (huruf, angka, atau _). Contoh: khaerul_km',
+    en: 'Username must be 3–20 characters without spaces/email (letters, numbers, or _). Example: khaerul_km',
   },
   WEAK_PASSWORD: {
     id: 'Password minimal 6 karakter.',
     en: 'Password must be at least 6 characters.',
   },
   USERNAME_TAKEN: {
-    id: 'Username sudah dipakai. Coba kombinasi lain.',
-    en: 'Username already taken. Try another handle.',
+    id: 'Username sudah dipakai. Coba kombinasi lain atau pindah ke tab Masuk.',
+    en: 'Username already taken. Try another handle or switch to Log In.',
+  },
+  ACCOUNT_NOT_FOUND: {
+    id: 'Akun dengan username ini belum terdaftar. Buat akun baru dalam 1 klik di bawah!',
+    en: 'No account found with this username yet. Create it in 1 tap below!',
   },
   INVALID_CREDENTIALS: {
-    id: 'Username atau password salah.',
-    en: 'Invalid username or password.',
+    id: 'Password salah untuk username ini. Cek kembali huruf besar/kecil passwordmu.',
+    en: 'Incorrect password for this username. Please check your password and try again.',
+  },
+  CLOUD_UNREACHABLE_LOGIN: {
+    id: 'Jaringan saat ini tidak bisa menjangkau server cloud & akun belum ada di perangkat ini. Kamu bisa klik Buat Akun di bawah untuk langsung main (tersimpan lokal), atau aktifkan Private DNS (1.1.1.1 / dns.google) untuk cloud sync.',
+    en: 'Could not reach the cloud server on this network and no local account was found on this device. Tap Create Account below to play locally, or enable Private DNS (1.1.1.1 / dns.google) for cloud sync.',
   },
   INVALID_SESSION: {
     id: 'Sesi login berakhir. Silakan masuk kembali.',
@@ -178,12 +188,16 @@ function randomHex(byteCount: number): string {
 
 async function hashSaltedPassword(saltHex: string, password: string): Promise<string> {
   const input = `${saltHex}:itslife_v1:${password}`;
-  if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
-    const data = new TextEncoder().encode(input);
-    const buf = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const data = new TextEncoder().encode(input);
+      const buf = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fall back safely on restricted mobile WebViews where crypto.subtle throws
   }
-  // Deterministic fallback hash for non-WebCrypto test runtimes
+  // Deterministic fallback hash for non-WebCrypto runtimes
   let h1 = 0x811c9dc5;
   let h2 = 0x1000193;
   for (let i = 0; i < input.length; i += 1) {
@@ -271,7 +285,7 @@ export async function registerPlayerAccount(
     }
   }
 
-  // Graceful local fallback (offline / no Supabase keys)
+  // Graceful local fallback (offline / blocked ISP / no Supabase keys)
   const accounts = readLocalAccounts();
   const lower = uCheck.clean.toLowerCase();
   if (accounts.some((a) => a.usernameLower === lower)) {
@@ -326,6 +340,9 @@ export async function loginPlayerAccount(
     };
   }
 
+  let cloudUnreachable = false;
+  let cloudNotFound = false;
+
   const client = getSupabaseClient();
   if (client && isSupabaseConfigured()) {
     try {
@@ -356,21 +373,29 @@ export async function loginPlayerAccount(
           };
         }
         const code = (res.code as AccountAuthErrorCode) || 'INVALID_CREDENTIALS';
-        return { ok: false, code, message: formatAuthError(code, lang) };
+        if (code === 'ACCOUNT_NOT_FOUND') {
+          cloudNotFound = true;
+        } else {
+          return { ok: false, code, message: formatAuthError(code, lang) };
+        }
+      } else {
+        cloudUnreachable = true;
       }
     } catch {
-      // Fall through to local fallback
+      cloudUnreachable = true;
     }
   }
 
-  // Graceful local fallback
+  // Check local fallback accounts (covers offline mode or accounts created while cloud was blocked)
   const accounts = readLocalAccounts();
   const match = accounts.find((a) => a.usernameLower === clean.toLowerCase());
   if (!match) {
+    const code: AccountAuthErrorCode =
+      cloudUnreachable && !cloudNotFound ? 'CLOUD_UNREACHABLE_LOGIN' : 'ACCOUNT_NOT_FOUND';
     return {
       ok: false,
-      code: 'INVALID_CREDENTIALS',
-      message: formatAuthError('INVALID_CREDENTIALS', lang),
+      code,
+      message: formatAuthError(code, lang),
     };
   }
   const computed = await hashSaltedPassword(match.saltHex, password);

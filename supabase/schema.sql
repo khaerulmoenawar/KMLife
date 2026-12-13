@@ -451,7 +451,7 @@ begin
   where username_lower = v_lower;
 
   if not found then
-    return jsonb_build_object('ok', false, 'code', 'INVALID_CREDENTIALS');
+    return jsonb_build_object('ok', false, 'code', 'ACCOUNT_NOT_FOUND');
   end if;
 
   if extensions.crypt(p_password, v_acc.password_hash) <> v_acc.password_hash then

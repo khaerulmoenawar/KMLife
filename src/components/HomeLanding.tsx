@@ -252,7 +252,7 @@ export function HomeLanding() {
             </div>
             <div className="grid grid-cols-3 gap-2">
               {([1, 2, 3] as const).map((slotId) => {
-                const slotLife = slotId === activeSlotId ? activeLife : saveSlots[slotId]?.life ?? null;
+                const slotLife = slotId === activeSlotId ? activeLife : (saveSlots ?? {})[slotId]?.life ?? null;
                 const isSelected = activeSlotId === slotId;
                 return (
                   <button

@@ -16,10 +16,32 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 6500);
+  const existingSignal = init?.signal;
+  if (existingSignal) {
+    if (existingSignal.aborted) {
+      controller.abort();
+    } else {
+      existingSignal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+  }
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => {
+    globalThis.clearTimeout(timer);
+  });
+}
+
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   if (!clientInstance) {
     clientInstance = createClient(SUPABASE_URL!, SUPABASE_KEY!, {
+      global: {
+        fetch: fetchWithTimeout,
+      },
       auth: {
         persistSession: true,
         autoRefreshToken: true,
