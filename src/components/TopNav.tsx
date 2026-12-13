@@ -1,8 +1,10 @@
 import { motion } from 'framer-motion';
 import {
   Archive,
+  Award,
   BookOpen,
   Compass,
+  History,
   PenTool,
   Sparkles,
   Users,
@@ -10,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
+import { useLifeStore } from '@/life/useLifeStore';
 import { UI } from '@/i18n/uiStrings';
 import { soundEngine } from '@/engine/audio';
 import { ItsLifeLogo } from './ItsLifeLogo';
@@ -25,6 +28,8 @@ export function TopNav() {
   const activeRun = useGameStore((s) => s.activeRun);
   const setActiveDrawer = useGameStore((s) => s.setActiveDrawer);
   const unlockedEndings = useGameStore((s) => s.unlockedEndings);
+  const setShortcutModal = useLifeStore((s) => s.setShortcutModal);
+  const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
 
   const totalUnlockedEndings = Object.values(unlockedEndings).reduce(
     (sum, list) => sum + list.length,
@@ -64,7 +69,9 @@ export function TopNav() {
 
           <div
             className={
-              view === 'play' ? 'hidden md:flex shrink-0' : 'hidden sm:flex shrink-0'
+              view === 'play' || view === 'life_play'
+                ? 'hidden md:flex shrink-0'
+                : 'hidden sm:flex shrink-0'
             }
           >
             <CreatorBadge variant="compact" />
@@ -73,6 +80,30 @@ export function TopNav() {
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Life Sandbox quick buttons */}
+          {view === 'life_play' && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShortcutModal('stamps')}
+                className="flex h-8.5 items-center gap-1 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-2.5 text-xs font-bold text-[#B45309]"
+                aria-label="Stamps"
+              >
+                <Award className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span className="font-mono text-[11px]">{allUnlockedStamps.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShortcutModal('history')}
+                className="hidden sm:flex h-8.5 items-center gap-1 rounded-xl border border-[#E8E4DC] bg-white px-2.5 text-xs font-semibold text-[#52525B]"
+                aria-label="History"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{lang === 'id' ? 'Riwayat' : 'History'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Play-stage quick drawer buttons */}
           {view === 'play' && activeRun && (
             <div className="flex items-center gap-1.5">
@@ -137,7 +168,7 @@ export function TopNav() {
           )}
 
           {/* Home / Studio quick link */}
-          {view !== 'play' && (
+          {view !== 'play' && view !== 'life_play' && (
             <button
               id="nav-studio-btn"
               type="button"
@@ -168,7 +199,7 @@ export function TopNav() {
             type="button"
             onClick={() => setActiveDrawer('archive')}
             className={`${
-              view === 'play' ? 'hidden md:flex' : 'flex'
+              view === 'play' || view === 'life_play' ? 'hidden md:flex' : 'flex'
             } h-8.5 items-center gap-1.5 rounded-xl border border-[#E8E4DC] bg-white px-2.5 sm:px-3 text-xs font-semibold text-[#3F3F46] shadow-2xs transition hover:border-[#D4CEC2] hover:text-[#18181B]`}
             aria-label={UI.archiveCta[lang]}
           >

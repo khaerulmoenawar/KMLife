@@ -42,7 +42,14 @@ import {
   syncCloudProfile,
 } from '@/lib/supabase';
 
-export type AppView = 'home' | 'creator' | 'play' | 'ending' | 'studio';
+export type AppView =
+  | 'home'
+  | 'life_setup'
+  | 'life_play'
+  | 'creator'
+  | 'play'
+  | 'ending'
+  | 'studio';
 export type DrawerTab =
   | 'stats'
   | 'quests'

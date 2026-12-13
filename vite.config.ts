@@ -25,6 +25,9 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('framer-motion')) return 'motion';
           if (id.includes('@supabase')) return 'supabase';
+          if (id.includes('/src/life/')) return 'life-sandbox';
+          if (id.includes('/src/components/minigames/')) return 'life-minigames';
+          if (id.includes('/src/components/life/')) return 'life-ui';
           if (id.includes('/src/data/stories/')) return 'story-chapters';
           if (id.includes('/src/data/sideMissions/')) return 'story-missions';
           if (id.includes('/src/data/')) return 'story-library';

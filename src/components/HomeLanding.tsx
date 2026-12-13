@@ -12,6 +12,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
+import { useLifeStore } from '@/life/useLifeStore';
+import { formatIdr, getAgeStage } from '@/life/format';
+import { getCityById } from '@/life/data/worldData';
 import {
   buildDailyScenario,
   findScenarioById,
@@ -70,6 +73,10 @@ export function HomeLanding() {
   const resumeSavedRun = useGameStore((s) => s.resumeSavedRun);
   const setView = useGameStore((s) => s.setView);
   const setIncomingChallenge = useGameStore((s) => s.setIncomingChallenge);
+
+  const activeLife = useLifeStore((s) => s.life);
+  const archivedLives = useLifeStore((s) => s.archivedLives);
+  const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
 
   const todaySeed = getTodayDateSeed();
   const dailyScenario = buildDailyScenario(todaySeed);
@@ -194,13 +201,13 @@ export function HomeLanding() {
         </motion.div>
       )}
 
-      {/* Sunlit Expressive Hero */}
+      {/* Sunlit Expressive Hero — Year-by-Year Life Sandbox Flagship */}
       <section className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-7 space-y-5">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
             <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
             <span className="meta-label text-[10px] font-bold text-[#B45309]">
-              ItsLife · 5 {lang === 'id' ? 'Babak' : 'Chapters'} · 17 — 35
+              ItsLife · {lang === 'id' ? 'Simulasi Hidup 0 → 80+ · 17 Mini-Game · Gen 2' : 'Life Sandbox Age 0 → 80+ · 17 Mini-Games · Gen 2'}
             </span>
           </div>
 
@@ -210,19 +217,66 @@ export function HomeLanding() {
           </h1>
 
           <p className="max-w-xl text-sm sm:text-[1.03rem] leading-relaxed text-[#52525B]">
-            {UI.heroLead[lang]}
+            {lang === 'id'
+              ? 'Jalani hidup tahun demi tahun dari lahir hingga usia senja—bangun karier, kelola portofolio, taklukkan 17 mini-game interaktif, bina keluarga, dan wariskan ceritamu ke Generasi 2.'
+              : 'Live year by year from birth to your golden years—climb 16 career ladders, invest across 16 markets, master 17 interactive mini-games, raise a family, and pass your legacy to Generation 2.'}
           </p>
+
+          {/* Active Sandbox Life Banner */}
+          {activeLife && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5]/90 p-3.5 shadow-2xs">
+              <div className="flex items-center gap-3">
+                <AvatarSvg
+                  config={activeLife.avatar}
+                  size={48}
+                  age={activeLife.age}
+                  stage={getAgeStage(activeLife)}
+                  pasFotoYear={activeLife.birthYear}
+                />
+                <div>
+                  <p className="font-mono text-[10px] font-extrabold uppercase text-[#047857]">
+                    {lang === 'id' ? 'HIDUP YANG BERJALAN' : 'ONGOING LIFE'} · GEN {activeLife.generation}
+                  </p>
+                  <p className="font-display text-sm font-extrabold text-[#18181B]">
+                    {activeLife.name} · {lang === 'id' ? `Umur ${activeLife.age}` : `Age ${activeLife.age}`} · {getCityById(activeLife.cityId).name}
+                  </p>
+                  <p className="font-mono text-[11px] font-bold text-[#059669]">
+                    {formatIdr(activeLife.cash)} · {activeLife.currentYear}
+                  </p>
+                </div>
+              </div>
+              <button
+                id="btn-continue-life-sandbox"
+                type="button"
+                onClick={() => setView('life_play')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-xs font-extrabold text-white shadow-2xs hover:bg-[#047857]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                {lang === 'id' ? 'Lanjutkan Hidup →' : 'Continue Life →'}
+              </button>
+            </div>
+          )}
 
           {/* Primary Actions */}
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
+              id="btn-start-life-sandbox"
+              type="button"
+              onClick={() => setView('life_setup')}
+              className="tactile-btn-primary group inline-flex items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
+            >
+              <span>{lang === 'id' ? 'Mulai Hidup Baru (0 → 80+)' : 'Start New Life (Age 0 → 80+)'}</span>
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </button>
+
+            <button
               id="btn-start-main-story"
               type="button"
               onClick={() => setView('creator')}
-              className="tactile-btn-primary group inline-flex items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
+              className="inline-flex items-center gap-2 rounded-2xl border-[1.5px] border-[#E8E4DC] border-b-[3px] bg-white px-5 py-3.5 text-sm font-bold text-[#18181B] transition hover:border-[#3B82F6] active:translate-y-[1px]"
             >
-              <span>{UI.startMain[lang]}</span>
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              <Compass className="h-4 w-4 text-[#3B82F6]" />
+              <span>{lang === 'id' ? 'Mode Novel 5 Babak' : '5-Chapter Story Mode'}</span>
             </button>
 
             {canResume && savedScenario && activeRun && (
@@ -230,7 +284,7 @@ export function HomeLanding() {
                 id="btn-resume-saved-run"
                 type="button"
                 onClick={resumeSavedRun}
-                className="inline-flex items-center gap-2 rounded-2xl border-[1.5px] border-[#A7F3D0] border-b-[3px] bg-[#ECFDF5] px-5 py-3.5 text-sm font-bold text-[#047857] transition hover:bg-[#D1FAE5] active:translate-y-[1px]"
+                className="inline-flex items-center gap-2 rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>
@@ -241,10 +295,9 @@ export function HomeLanding() {
           </div>
         </div>
 
-        {/* Main Story Dossier Card with Illustrated NPC Preview Row */}
+        {/* Flagship Sandbox Dossier Card */}
         <div className="lg:col-span-5">
           <div className="tactile-surface relative overflow-hidden rounded-3xl p-5 sm:p-6 space-y-4">
-            {/* Harmonious 4-color accent bar at top */}
             <div className="absolute inset-x-0 top-0 flex h-1.5">
               <div className="flex-1 bg-[#10B981]" />
               <div className="flex-1 bg-[#3B82F6]" />
@@ -254,31 +307,32 @@ export function HomeLanding() {
 
             <div className="flex items-center justify-between pt-1">
               <span className="meta-label rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-bold text-[#B45309]">
-                {lang === 'id' ? 'CERITA UTAMA' : 'MAIN JOURNEY'}
+                {lang === 'id' ? 'SANDBOX LENGKAP' : 'FULL LIFE SANDBOX'}
               </span>
               <span className="font-mono text-xs font-semibold text-[#71717A]">
-                {mainUnlocked}/{mainTotalEndings}{' '}
-                {lang === 'id' ? 'akhir' : 'endings'}
+                {allUnlockedStamps.length}/32 {lang === 'id' ? 'stempel' : 'stamps'} · {archivedLives.length} {lang === 'id' ? 'arsip' : 'lives'}
               </span>
             </div>
 
             <div>
               <h2 className="display-heading text-2xl sm:text-[1.7rem] font-bold text-[#18181B]">
-                {pickText(MAIN_SCENARIO.title, lang)}
+                {lang === 'id' ? '5 Tab Hidup · 17 Mini-Game' : '5 Sandbox Tabs · 17 Mini-Games'}
               </h2>
               <p className="mt-2 text-xs sm:text-[13px] leading-relaxed text-[#52525B]">
-                {pickText(MAIN_SCENARIO.tagline, lang)}
+                {lang === 'id'
+                  ? 'Mulai dari lahir atau SMA di 13 kota, urus slip gaji, BPJS, KPR, 16 instrumen investasi, TemuSapa, hingga Wasiat Generasi 2 & Rewind waktu.'
+                  : 'Start at birth or high school across 13 cities, manage payslips, KPR mortgages, 16 investments, TemuSapa romance, Gen 2 wills & Time-Machine Rewind.'}
               </p>
             </div>
 
-            {/* Expressive Illustrated Cast Preview */}
             <div className="flex items-center justify-between gap-2 pt-1">
               <div className="flex items-center -space-x-2">
-                {previewCast.map((npc) => (
+                {previewCast.map((npc, i) => (
                   <AvatarSvg
                     key={npc.id}
                     config={npc.avatar}
                     size={38}
+                    age={[8, 17, 25, 42, 62][i]}
                     className="rounded-xl ring-2 ring-white shadow-xs"
                     label={npc.name}
                   />
@@ -286,22 +340,22 @@ export function HomeLanding() {
               </div>
               <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#71717A]">
                 <Users className="h-3.5 w-3.5 text-[#FF6B6B]" />
-                {Object.keys(NPC_CAST).length} {lang === 'id' ? 'tokoh' : 'NPCs'}
+                {lang === 'id' ? 'Pas foto menua nyata' : 'Aging portraits'}
               </span>
             </div>
 
             <div className="border-t border-[#EFECE5] pt-3.5 flex flex-wrap gap-2 text-[11px] font-semibold">
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-[#1D4ED8]">
                 <GitBranch className="h-3.5 w-3.5" />
-                {mainNodeCount} {lang === 'id' ? 'adegan' : 'nodes'}
+                17 {lang === 'id' ? 'mini-game' : 'mini-games'}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#ECFDF5] px-2.5 py-1 text-[#047857]">
                 <Compass className="h-3.5 w-3.5" />
-                {mainQuestCount} {lang === 'id' ? 'misi' : 'quests'}
+                16 {lang === 'id' ? 'karier · 16 aset' : 'careers · 16 markets'}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFFBEB] px-2.5 py-1 text-[#B45309]">
                 <Sparkles className="h-3.5 w-3.5" />
-                {mainKeepsakeCount} {lang === 'id' ? 'kenangan' : 'keepsakes'}
+                {mainNodeCount}+ {lang === 'id' ? 'novel' : 'story'} · {mainQuestCount} {lang === 'id' ? 'misi' : 'quests'} ({mainUnlocked}/{mainTotalEndings} · {mainKeepsakeCount})
               </span>
             </div>
           </div>

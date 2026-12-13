@@ -1,5 +1,6 @@
 import React from 'react';
 import { AvatarConfig, NpcExpression } from '@/types/story';
+import type { LifeAgeStage } from '@/life/types';
 
 interface AvatarSvgProps {
   config: AvatarConfig;
@@ -7,10 +8,13 @@ interface AvatarSvgProps {
   size?: number;
   className?: string;
   label?: string;
+  age?: number;
+  stage?: LifeAgeStage;
+  pasFotoYear?: number;
 }
 
 /**
- * Clean editorial layered vector portrait renderer.
+ * Clean editorial layered vector portrait renderer with visible aging & Indonesian life-stage outfits.
  * Zero Unicode emojis — pure geometric SVG crafted for ItsLife's sunlit daylight palette.
  */
 export const AvatarSvg: React.FC<AvatarSvgProps> = ({
@@ -19,17 +23,39 @@ export const AvatarSvg: React.FC<AvatarSvgProps> = ({
   size = 64,
   className = '',
   label,
+  age,
+  stage,
+  pasFotoYear,
 }) => {
   const expr = expressionOverride ?? config.expression;
   const {
     skinTone,
     hairStyle,
-    hairColor,
+    hairColor: rawHairColor,
     accessory,
     outfit,
     outfitColor,
-    backdropColor,
+    backdropColor: rawBackdropColor,
   } = config;
+
+  // Visible aging: silver-gray hair after age 56
+  const hairColor =
+    typeof age === 'number' && age >= 66
+      ? '#CBD5E1'
+      : typeof age === 'number' && age >= 56
+      ? '#71717A'
+      : rawHairColor;
+
+  // Authentic Indonesian 3x4 Pas Foto backdrop: Blue for even birth years, Crimson-Red for odd birth years
+  const backdropColor =
+    typeof pasFotoYear === 'number'
+      ? pasFotoYear % 2 === 0
+        ? '#DBEAFE'
+        : '#FFE4E6'
+      : rawBackdropColor;
+
+  const isToddler = stage === 'toddler' || (typeof age === 'number' && age < 6);
+  const isSenior = typeof age === 'number' && age >= 60;
 
   // Render back-layer hair behind face/ears for longer hairstyles
   const renderHairBack = () => {
@@ -591,11 +617,52 @@ export const AvatarSvg: React.FC<AvatarSvgProps> = ({
         {/* Facial expression */}
         {renderFaceExpression()}
 
+        {/* Toddler rosy cheeks / Senior gentle laugh lines */}
+        {isToddler && (
+          <g fill="#FF6B6B" fillOpacity="0.28">
+            <circle cx="44" cy="62" r="4.5" />
+            <circle cx="76" cy="62" r="4.5" />
+          </g>
+        )}
+        {isSenior && (
+          <g stroke="#18181B" strokeOpacity="0.18" strokeWidth="1.2" fill="none" strokeLinecap="round">
+            <path d="M40 57 Q42 61 40 65" />
+            <path d="M80 57 Q78 61 80 65" />
+            <path d="M52 38 Q60 36 68 38" />
+          </g>
+        )}
+
         {/* Front hair / hijab drape */}
         {renderHairFront()}
 
         {/* Accessories */}
         {renderAccessory()}
+
+        {/* Indonesian Life-Stage Outfit Badges / Headwear */}
+        {(stage === 'sd' || stage === 'smp' || stage === 'sma') && (
+          <g>
+            <path d="M48 86 L60 98 L72 86 Z" fill="#FFFFFF" />
+            <path
+              d="M57 88 L63 88 L62 108 L60 112 L58 108 Z"
+              fill={stage === 'sd' ? '#DC2626' : stage === 'smp' ? '#1D4ED8' : '#64748B'}
+            />
+          </g>
+        )}
+        {stage === 'uni' && (
+          <g>
+            <polygon points="60,8 92,20 60,30 28,20" fill="#18181B" />
+            <rect x="44" y="22" width="32" height="7" rx="2" fill="#27272A" />
+            <line x1="88" y1="21" x2="91" y2="38" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="91" cy="39" r="3" fill="#F59E0B" />
+          </g>
+        )}
+        {stage === 'minister' && (
+          <g>
+            <circle cx="76" cy="96" r="4" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.2" />
+            <rect x="40" y="92" width="12" height="4" rx="1" fill="#DC2626" />
+            <rect x="40" y="96" width="12" height="4" rx="1" fill="#FFFFFF" />
+          </g>
+        )}
       </g>
 
       {/* Crisp subtle hairline frame */}

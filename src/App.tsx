@@ -16,6 +16,9 @@ import { ScenarioStudio } from '@/components/ScenarioStudio';
 import { SlideOverDrawers } from '@/components/SlideOverDrawers';
 import { QuestModal } from '@/components/QuestModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { LifeSetupWizard } from '@/components/life/LifeSetupWizard';
+import { LifeShell } from '@/components/life/LifeShell';
+import { useLifeStore } from '@/life/useLifeStore';
 
 export function App() {
   const view = useGameStore((s) => s.view);
@@ -27,6 +30,7 @@ export function App() {
   const hydrateFromCloud = useGameStore((s) => s.hydrateFromCloud);
   const getActiveScenario = useGameStore((s) => s.getActiveScenario);
   const activeRun = useGameStore((s) => s.activeRun);
+  const startNewLife = useLifeStore((s) => s.startNewLife);
 
   const [atmosphere, setAtmosphere] = useState<Atmosphere>('amber');
   const [urgentPulse, setUrgentPulse] = useState(false);
@@ -61,7 +65,7 @@ export function App() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
     setUrgentPulse(false);
-    if (view === 'home' || view === 'creator') {
+    if (view === 'home' || view === 'creator' || view === 'life_setup' || view === 'life_play') {
       setAtmosphere('amber');
     } else if (view === 'studio') {
       setAtmosphere('indigo');
@@ -110,6 +114,22 @@ export function App() {
           <TopNav />
 
           {view === 'home' && <HomeLanding />}
+          {view === 'life_setup' && (
+            <LifeSetupWizard
+              lang={lang}
+              onBack={() => setView('home')}
+              onStart={(cfg) => {
+                startNewLife(cfg);
+                setView('life_play');
+              }}
+            />
+          )}
+          {view === 'life_play' && (
+            <LifeShell
+              lang={lang}
+              onRequestNewLife={() => setView('life_setup')}
+            />
+          )}
           {view === 'creator' && <CharacterCreator />}
           {view === 'play' && (
             <StoryStage
@@ -124,7 +144,7 @@ export function App() {
           <QuestModal />
 
           {/* Clean uncluttered bottom stage (zero keyboard shortcut hints) */}
-          {view !== 'play' && (
+          {view !== 'play' && view !== 'life_play' && (
             <footer className="relative z-10 border-t border-[#E8E4DC] bg-[#FAF8F5]/70 py-5 text-center">
               <p className="font-mono text-[11px] font-medium tracking-[0.12em] text-[#71717A] uppercase">
                 ItsLife ·{' '}
