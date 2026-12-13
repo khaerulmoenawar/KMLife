@@ -1449,10 +1449,10 @@ export function resolveEventChoice(
     const bu = eff.businessUpdate;
     if (bu.exitSellPrice && bu.exitSellPrice > 0) {
       netCashDelta += bu.exitSellPrice;
-      businesses = prev.businesses.filter((b) => b.id !== bu.businessId);
+      businesses = prev.businesses.filter((b) => b.id !== bu.businessId && b.businessId !== bu.businessId);
     } else {
       businesses = prev.businesses.map((b) => {
-        if (b.id !== bu.businessId) return b;
+        if (b.id !== bu.businessId && b.businessId !== bu.businessId) return b;
         const nextRev = bu.revenueMult ? Math.max(b.monthlyExpense + 500_000, Math.round(b.monthlyRevenue * bu.revenueMult)) : b.monthlyRevenue;
         const nextRep = clamp((b.reputation ?? 65) + (bu.reputationDelta ?? 0));
         const annualProfit = Math.max(8_000_000, (nextRev - b.monthlyExpense) * 12);
@@ -1471,6 +1471,12 @@ export function resolveEventChoice(
     deltas.push(`${netCashDelta > 0 ? '+' : ''}${formatIdr(netCashDelta)}`);
   }
 
+  const ledgerCategory: FinancialLedgerEntry['category'] = eff.businessUpdate?.exitSellPrice
+    ? 'business'
+    : netCashDelta > 0
+    ? 'income'
+    : 'purchase';
+
   const nextLedger: FinancialLedgerEntry[] =
     netCashDelta !== 0
       ? [
@@ -1479,7 +1485,7 @@ export function resolveEventChoice(
             age: prev.age,
             year: prev.currentYear,
             amount: Math.round(netCashDelta),
-            category: eff.businessUpdate?.exitSellPrice ? 'business' : netCashDelta > 0 ? 'income' : 'purchase',
+            category: ledgerCategory,
             label: choice.label,
           },
           ...(prev.ledger ?? []),
@@ -1521,7 +1527,12 @@ export function resolveEventChoice(
     return { ...p, bond, memories };
   });
 
-  const flags = { ...prev.flags, ...(eff.setFlag ?? {}) };
+  const flags: Record<string, boolean | number | string> = { ...prev.flags };
+  if (eff.setFlag) {
+    for (const [fk, fv] of Object.entries(eff.setFlag)) {
+      if (fv !== undefined) flags[fk] = fv;
+    }
+  }
   let job = prev.job;
   if (flags.become_minister && (!job || !job.isMinister)) {
     job = {
@@ -2103,7 +2114,7 @@ export function continueAsHeir(
     avatar: deceased.avatar,
     peakCareerTitle: deceased.job?.title ?? { id: 'Purnabakti / Mandiri', en: 'Retired / Independent' },
     finalNetWorth: computeNetWorth(deceased).total,
-    archetypeTitle: mirror.archetypeTitle,
+    archetypeTitle: mirror.archetype,
     inheritedByName: heir.name,
     passedTraits,
   };

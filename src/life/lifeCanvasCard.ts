@@ -6,9 +6,13 @@ import { getCityById } from './data/worldData';
 
 /**
  * Generates a high-resolution 1080x1920 (9:16) editorial Obituary & Life Receipt PNG card.
- * Matches ItsLife's sunlit warm cream palette with the "Crafted by KM" signature.
+ * Matches ItsLife by KM's sunlit warm cream palette with Live Global Rarity % and "Crafted by KM" signature.
  */
-export function downloadLifeObituaryCard(life: LifeState, lang: Language): void {
+export function downloadLifeObituaryCard(
+  life: LifeState,
+  lang: Language,
+  globalRarityPct?: number | null
+): void {
   const canvas = document.createElement('canvas');
   canvas.width = 1080;
   canvas.height = 1920;
@@ -47,13 +51,16 @@ export function downloadLifeObituaryCard(life: LifeState, lang: Language): void 
   // Top Header Strip
   ctx.fillStyle = '#FF6B6B';
   ctx.font = '800 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('ITSLIFE // LIFE CHRONICLE RECEIPT', 124, 176);
+  ctx.fillText('ITSLIFE BY KM // LIFE CHRONICLE RECEIPT', 124, 176);
 
   ctx.fillStyle = '#71717A';
   ctx.font = '600 22px monospace';
-  ctx.fillText(`GEN ${life.generation} · ${city.name.toUpperCase()}`, 124, 218);
+  const subHeader = life.dailySeed
+    ? `GEN ${life.generation} · ${city.name.toUpperCase()} · DAILY ${life.dailySeed}`
+    : `GEN ${life.generation} · ${city.name.toUpperCase()}`;
+  ctx.fillText(subHeader, 124, 218);
 
-  // Archetype Pill
+  // Archetype Pill + Optional Global Rarity %
   ctx.fillStyle = '#FFFBEB';
   ctx.strokeStyle = '#FDE68A';
   ctx.lineWidth = 3;
@@ -62,8 +69,14 @@ export function downloadLifeObituaryCard(life: LifeState, lang: Language): void 
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#B45309';
-  ctx.font = '800 26px monospace';
-  ctx.fillText(`★ ${mirror.archetype[lang]}`, 156, 315);
+  ctx.font = '800 24px monospace';
+  const raritySuffix =
+    typeof globalRarityPct === 'number'
+      ? lang === 'id'
+        ? ` · ${globalRarityPct}% PEMAIN`
+        : ` · ${globalRarityPct}% GLOBAL`
+      : '';
+  ctx.fillText(`★ ${mirror.archetype[lang]}${raritySuffix}`, 152, 315);
 
   // Name & Years
   ctx.fillStyle = '#18181B';
@@ -182,7 +195,7 @@ export function downloadLifeObituaryCard(life: LifeState, lang: Language): void 
   ctx.fillText(quote.slice(62, 126), 156, 1652);
 
   // Crafted by KM Signature Footer Pill
-  const kmBadgeW = 310;
+  const kmBadgeW = 340;
   const kmBadgeH = 54;
   const kmBadgeX = 540 - kmBadgeW / 2;
   const kmBadgeY = 1736;

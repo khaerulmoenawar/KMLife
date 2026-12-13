@@ -11,7 +11,7 @@ interface Props {
  * Floating Stat & Rupiah Delta Pills (#5 Flagship Polish)
  * Animates crisp spring pills whenever choices, purchases, or annual transitions mutate stats or cash.
  */
-export function FloatingDeltas({ lang }: Props) {
+export function FloatingDeltas({ lang: _lang }: Props) {
   const deltas = useLifeStore((s) => s.floatingDeltas);
   const clearFloatingDeltas = useLifeStore((s) => s.clearFloatingDeltas);
 
@@ -38,9 +38,9 @@ export function FloatingDeltas({ lang }: Props) {
           >
             {deltas.map((item) => {
               const cls =
-                item.tone === 'positive'
+                item.tone === 'positive' || item.tone === 'money_pos'
                   ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
-                  : item.tone === 'negative'
+                  : item.tone === 'negative' || item.tone === 'money_neg'
                   ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]'
                   : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]';
               return (
@@ -48,7 +48,7 @@ export function FloatingDeltas({ lang }: Props) {
                   key={item.id}
                   className={`inline-flex items-center rounded-xl border px-2.5 py-1 font-mono text-[11px] font-extrabold tabular-nums ${cls}`}
                 >
-                  {item.label[lang]}
+                  {item.label}
                 </span>
               );
             })}

@@ -414,7 +414,7 @@ export interface EventChoice {
     paylaterDelta?: number;
     bondDeltaAll?: number;
     bondDeltaRole?: { role: PersonRole; delta: number };
-    setFlag?: Record<string, boolean | number | string>;
+    setFlag?: Record<string, boolean | number | string | undefined>;
     grantCert?: CertificateId;
     grantStamp?: string;
     triggerMiniGame?: MiniGameRequest;

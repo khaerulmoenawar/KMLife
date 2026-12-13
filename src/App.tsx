@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { Atmosphere } from '@/types/story';
+import { SharedLifeSummary } from '@/life/types';
+import { decodeSharedLife } from '@/life/socialAndDaily';
 import { useGameStore } from '@/store/useGameStore';
 import {
   decodeChallengeFromSearch,
@@ -18,6 +20,7 @@ import { QuestModal } from '@/components/QuestModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LifeSetupWizard } from '@/components/life/LifeSetupWizard';
 import { LifeShell } from '@/components/life/LifeShell';
+import { CompareLifeModal } from '@/components/life/CompareLifeModal';
 import { useLifeStore } from '@/life/useLifeStore';
 
 export function App() {
@@ -34,6 +37,7 @@ export function App() {
 
   const [atmosphere, setAtmosphere] = useState<Atmosphere>('amber');
   const [urgentPulse, setUrgentPulse] = useState(false);
+  const [sharedFriendLife, setSharedFriendLife] = useState<SharedLifeSummary | null>(null);
 
   useEffect(() => {
     void hydrateFromCloud();
@@ -50,6 +54,14 @@ export function App() {
       if (challenge) {
         setIncomingChallenge(challenge);
         setView('home');
+      }
+      const params = new URLSearchParams(window.location.search);
+      const lifeToken = params.get('life');
+      if (lifeToken) {
+        const decoded = decodeSharedLife(lifeToken);
+        if (decoded) {
+          setSharedFriendLife(decoded);
+        }
       }
     };
 
@@ -143,11 +155,20 @@ export function App() {
           <SlideOverDrawers />
           <QuestModal />
 
+          {sharedFriendLife && (
+            <CompareLifeModal
+              friendLife={sharedFriendLife}
+              lang={lang}
+              onClose={() => setSharedFriendLife(null)}
+              onStartNewLife={() => setView('life_setup')}
+            />
+          )}
+
           {/* Clean uncluttered bottom stage (zero keyboard shortcut hints) */}
           {view !== 'play' && view !== 'life_play' && (
             <footer className="relative z-10 border-t border-[#E8E4DC] bg-[#FAF8F5]/70 py-5 text-center">
               <p className="font-mono text-[11px] font-medium tracking-[0.12em] text-[#71717A] uppercase">
-                ItsLife ·{' '}
+                ItsLife by KM ·{' '}
                 {lang === 'id'
                   ? 'Hidup cuma sekali, kecuali di sini.'
                   : 'You only live once, except right here.'}

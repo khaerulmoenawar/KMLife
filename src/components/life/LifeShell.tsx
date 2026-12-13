@@ -3,9 +3,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   Briefcase,
+  Calendar,
   FastForward,
   FileText,
+  FolderKanban,
   Home,
+  Lock,
   MessageSquareText,
   Plus,
   Users,
@@ -14,6 +17,7 @@ import {
 import { Language } from '@/types/story';
 import { LifeTabId } from '@/life/types';
 import { useLifeStore } from '@/life/useLifeStore';
+import { getAgeGateStatus } from '@/life/ageGates';
 import { getEraForYear } from '@/life/format';
 import { LifeHomeTab } from './LifeHomeTab';
 import { ActivitiesTab } from './ActivitiesTab';
@@ -23,6 +27,7 @@ import { AssetsTab } from './AssetsTab';
 import { LifeEventModal } from './LifeEventModal';
 import { LifeShortcutsModals } from './LifeShortcutsModals';
 import { LifeRecapView } from './LifeRecapView';
+import { FloatingDeltas } from './FloatingDeltas';
 import { MiniGameRouter } from '@/components/minigames/MiniGameRouter';
 
 interface Props {
@@ -32,8 +37,10 @@ interface Props {
 
 export function LifeShell({ lang, onRequestNewLife }: Props) {
   const life = useLifeStore((s) => s.life);
+  const activeSlotId = useLifeStore((s) => s.activeSlotId);
   const activeTab = useLifeStore((s) => s.activeTab);
   const setActiveTab = useLifeStore((s) => s.setActiveTab);
+  const setShortcutModal = useLifeStore((s) => s.setShortcutModal);
   const showRecap = useLifeStore((s) => s.showRecap);
   const setShowRecap = useLifeStore((s) => s.setShowRecap);
   const ageUp = useLifeStore((s) => s.ageUp);
@@ -53,21 +60,25 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
   if (!life) return null;
 
   const era = getEraForYear(life.currentYear);
+  const gates = getAgeGateStatus(life.age);
   const pendingEvents = life.eventQueue.length;
 
-  const tabs: { id: LifeTabId; icon: typeof Home; idL: string; enL: string }[] = [
+  const tabs: { id: LifeTabId; icon: typeof Home; idL: string; enL: string; locked?: boolean }[] = [
     { id: 'life', icon: FileText, idL: 'HIDUP', enL: 'LIFE' },
     { id: 'activities', icon: Activity, idL: 'AKTIVITAS', enL: 'ACTIVITY' },
     { id: 'people', icon: Users, idL: 'ORANG', enL: 'PEOPLE' },
-    { id: 'work', icon: Briefcase, idL: 'KERJA', enL: 'WORK' },
-    { id: 'assets', icon: Wallet, idL: 'ASET', enL: 'ASSETS' },
+    { id: 'work', icon: Briefcase, idL: 'KERJA', enL: 'WORK', locked: !gates.canStudentHustle },
+    { id: 'assets', icon: Wallet, idL: 'ASET', enL: 'ASSETS', locked: gates.isToddler },
   ];
 
   return (
     <main className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-40 sm:px-6">
-      {/* Subtle Era & Run Header Strip */}
+      {/* Spring-Animated Floating Stat & Rupiah Delta Pills */}
+      <FloatingDeltas lang={lang} />
+
+      {/* Subtle Era, Slot & Daily Challenge Header Strip */}
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#71717A]">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#71717A] tabular-nums">
           <span className="rounded-lg border border-[#E8E4DC] bg-white px-2 py-0.5 text-[#18181B]">
             {lang === 'id' ? `HIDUP KE-${life.runNumber}` : `LIFE #${life.runNumber}`}
           </span>
@@ -75,17 +86,42 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
           <span>·</span>
           <span className="text-[#D97706]">{era.label[lang]}</span>
           {life.generation >= 2 && (
-            <span className="rounded-lg bg-[#F5F3FF] px-2 py-0.5 text-[#6D28D9]">
+            <button
+              type="button"
+              onClick={() => setShortcutModal('dynasty')}
+              className="rounded-lg bg-[#F5F3FF] px-2 py-0.5 text-[#6D28D9] hover:bg-[#EDE9FE]"
+            >
               GEN {life.generation}
-            </span>
+            </button>
+          )}
+          {life.dailySeed && (
+            <button
+              type="button"
+              onClick={() => setShortcutModal('daily_board')}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[#1D4ED8] hover:bg-[#DBEAFE]"
+            >
+              <Calendar className="h-3 w-3" />
+              DAILY {life.dailySeed}
+            </button>
           )}
         </div>
 
-        {(life.pinjolDebt > 0 || life.primary.health < 35) && !life.isDead && (
-          <span className="rounded-lg bg-[#FFE4E6] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#BE123C]">
-            SIAGA
-          </span>
-        )}
+        <div className="flex items-center gap-1.5">
+          {(life.pinjolDebt > 0 || life.primary.health < 35) && !life.isDead && (
+            <span className="rounded-lg bg-[#FFE4E6] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#BE123C]">
+              SIAGA
+            </span>
+          )}
+          <button
+            id="btn-header-slots"
+            type="button"
+            onClick={() => setShortcutModal('slots')}
+            className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#E8E4DC] bg-white px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#52525B] hover:border-[#18181B] hover:text-[#18181B]"
+          >
+            <FolderKanban className="h-3 w-3 text-[#3B82F6]" />
+            SLOT {activeSlotId}
+          </button>
+        </div>
       </div>
 
       {/* Toast Notification */}
@@ -133,7 +169,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                   id="btn-dock-recap"
                   type="button"
                   onClick={() => setShowRecap(true)}
-                  className="w-full rounded-2xl bg-[#18181B] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-sm"
+                  className="min-h-[48px] w-full rounded-2xl bg-[#18181B] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-sm"
                 >
                   {lang === 'id'
                     ? `Buka Arsip ${life.birthYear}–${life.currentYear}`
@@ -144,7 +180,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                   id="btn-answer-event"
                   type="button"
                   onClick={openNextEvent}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-sm hover:bg-[#27272A]"
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] py-3 text-xs font-extrabold uppercase tracking-wider text-white shadow-sm hover:bg-[#27272A]"
                 >
                   <MessageSquareText className="h-4 w-4 text-[#F59E0B]" />
                   {lang === 'id'
@@ -156,10 +192,17 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                   <button
                     type="button"
                     onClick={() => setActiveTab('activities')}
-                    className="relative rounded-2xl border border-[#E8E4DC] bg-white px-4 py-3 text-xs font-extrabold text-[#18181B] hover:border-[#18181B]"
+                    className="relative min-h-[48px] rounded-2xl border border-[#E8E4DC] bg-white px-4 py-3 text-xs font-extrabold text-[#18181B] hover:border-[#18181B]"
                   >
-                    {lang === 'id' ? 'Gaya Hidup' : 'Lifestyle'}
-                    {!life.sportDoneThisYear && (
+                    {gates.isToddler
+                      ? lang === 'id'
+                        ? 'Bermain'
+                        : 'Play'
+                      : lang === 'id'
+                      ? 'Aktivitas'
+                      : 'Activity'}
+                    {((gates.isToddler && !life.toddlerActivityDoneThisYear) ||
+                      (!gates.isToddler && !life.sportDoneThisYear)) && (
                       <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#FF6B6B]" />
                     )}
                   </button>
@@ -168,7 +211,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                     id="btn-age-up"
                     type="button"
                     onClick={ageUp}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#FF6B6B] py-3 font-display text-sm font-extrabold text-white shadow-sm transition hover:bg-[#E11D48] active:scale-[0.99]"
+                    className="flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#FF6B6B] py-3 font-display text-sm font-extrabold text-white shadow-sm transition hover:bg-[#E11D48] active:scale-[0.99] tabular-nums"
                   >
                     <Plus className="h-4 w-4 stroke-[2.75]" />
                     {lang === 'id' ? `UMUR +1 (Ke ${life.age + 1})` : `AGE UP +1 (To ${life.age + 1})`}
@@ -179,7 +222,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                       id="btn-skip-years"
                       type="button"
                       onClick={skipYears}
-                      className="inline-flex items-center gap-1 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs font-extrabold text-[#B45309] hover:bg-[#FEF3C7]"
+                      className="inline-flex min-h-[48px] items-center gap-1 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs font-extrabold text-[#B45309] hover:bg-[#FEF3C7]"
                     >
                       {lang === 'id' ? 'Loncat' : 'Skip'}
                       <FastForward className="h-3.5 w-3.5" />
@@ -200,13 +243,22 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
                     id={`tab-life-${tab.id}`}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 transition ${
+                    className={`relative flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl py-2 transition ${
                       active
                         ? 'bg-[#18181B] text-white shadow-2xs'
                         : 'text-[#52525B] hover:bg-white hover:text-[#18181B]'
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <div className="relative">
+                      <Icon className="h-4 w-4" />
+                      {tab.locked && (
+                        <Lock
+                          className={`absolute -top-1 -right-2.5 h-2.5 w-2.5 ${
+                            active ? 'text-[#FDE68A]' : 'text-[#A1A1AA]'
+                          }`}
+                        />
+                      )}
+                    </div>
                     <span className="font-mono text-[9px] font-extrabold tracking-wider">
                       {lang === 'id' ? tab.idL : tab.enL}
                     </span>
@@ -226,7 +278,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
         onComplete={completeMiniGame}
         onClose={abandonMiniGame}
       />
-      <LifeShortcutsModals life={life} lang={lang} />
+      <LifeShortcutsModals life={life} lang={lang} onRequestNewLife={onRequestNewLife} />
     </main>
   );
 }

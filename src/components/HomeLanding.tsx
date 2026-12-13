@@ -1,20 +1,25 @@
+import { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   Calendar,
   CheckCircle2,
   Compass,
+  FolderKanban,
   GitBranch,
   PenTool,
   Play,
   Sparkles,
   Swords,
+  Trophy,
   Users,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
 import { useLifeStore } from '@/life/useLifeStore';
+import { DailyLeaderboardEntry } from '@/life/types';
 import { formatIdr, getAgeStage } from '@/life/format';
 import { getCityById } from '@/life/data/worldData';
+import { fetchDailyLeaderboard, getTodayDateKey } from '@/life/socialAndDaily';
 import {
   buildDailyScenario,
   findScenarioById,
@@ -75,19 +80,37 @@ export function HomeLanding() {
   const setIncomingChallenge = useGameStore((s) => s.setIncomingChallenge);
 
   const activeLife = useLifeStore((s) => s.life);
+  const activeSlotId = useLifeStore((s) => s.activeSlotId);
+  const saveSlots = useLifeStore((s) => s.saveSlots);
+  const switchSaveSlot = useLifeStore((s) => s.switchSaveSlot);
+  const startDailyLifeChallenge = useLifeStore((s) => s.startDailyLifeChallenge);
   const archivedLives = useLifeStore((s) => s.archivedLives);
   const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
 
+  const [dailyTop, setDailyTop] = useState<DailyLeaderboardEntry[]>([]);
+  const [dailyBoardLive, setDailyBoardLive] = useState(false);
+
+  const todayKey = getTodayDateKey();
   const todaySeed = getTodayDateSeed();
   const dailyScenario = buildDailyScenario(todaySeed);
   const dailyDone = dailyCompletedDates.includes(todaySeed);
 
+  useEffect(() => {
+    let mounted = true;
+    void fetchDailyLeaderboard(todayKey).then((res) => {
+      if (!mounted) return;
+      setDailyTop(res.entries.slice(0, 3));
+      setDailyBoardLive(res.isLive);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [todayKey]);
+
   const savedScenario = activeRun
     ? findScenarioById(activeRun.scenarioId, customScenario, activeRun.dateSeed)
     : null;
-  const canResume = Boolean(
-    activeRun && savedScenario && !activeRun.completedEndingId
-  );
+  const canResume = Boolean(activeRun && savedScenario && !activeRun.completedEndingId);
 
   const mainUnlocked = unlockedEndings[MAIN_SCENARIO.id]?.length ?? 0;
   const mainTotalEndings = Object.keys(MAIN_SCENARIO.endings).length;
@@ -96,11 +119,7 @@ export function HomeLanding() {
   const mainKeepsakeCount = Object.keys(MAIN_SCENARIO.keepsakes ?? {}).length;
 
   const challengeScenario = incomingChallenge
-    ? findScenarioById(
-        incomingChallenge.scenarioId,
-        customScenario,
-        incomingChallenge.dateSeed
-      )
+    ? findScenarioById(incomingChallenge.scenarioId, customScenario, incomingChallenge.dateSeed)
     : null;
 
   const previewCast = Object.values(NPC_CAST).slice(0, 5);
@@ -120,20 +139,15 @@ export function HomeLanding() {
             </div>
             <div>
               <p className="meta-label text-[10px] font-bold text-[#E11D48]">
-                {lang === 'id'
-                  ? 'Tantangan Takdir dari Teman'
-                  : 'Incoming Fate Challenge'}
+                {lang === 'id' ? 'Tantangan Takdir dari Teman' : 'Incoming Fate Challenge'}
               </p>
               <p className="mt-0.5 text-sm text-[#18181B]">
-                <span className="font-bold">
-                  {incomingChallenge.challengerName}
-                </span>{' '}
+                <span className="font-bold">{incomingChallenge.challengerName}</span>{' '}
                 {lang === 'id' ? 'meraih akhir' : 'unlocked'}{' '}
                 <span className="font-bold text-[#BE123C]">
                   “{pickText(incomingChallenge.endingTitle, lang)}”
                 </span>{' '}
-                {lang === 'id' ? 'di' : 'in'}{' '}
-                {pickText(challengeScenario.title, lang)}.
+                {lang === 'id' ? 'di' : 'in'} {pickText(challengeScenario.title, lang)}.
               </p>
             </div>
           </div>
@@ -148,17 +162,15 @@ export function HomeLanding() {
                   keepChallenge: true,
                 })
               }
-              className="tactile-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold"
+              className="tactile-btn-primary inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold"
             >
-              <span>
-                {lang === 'id' ? 'Terima & Bandingkan' : 'Accept & Compare'}
-              </span>
+              <span>{lang === 'id' ? 'Terima & Bandingkan' : 'Accept & Compare'}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setIncomingChallenge(null)}
-              className="rounded-xl border border-[#FECDD3] bg-white px-3 py-2.5 text-xs font-semibold text-[#71717A] hover:text-[#18181B]"
+              className="min-h-[44px] rounded-xl border border-[#FECDD3] bg-white px-3 py-2.5 text-xs font-semibold text-[#71717A] hover:text-[#18181B]"
             >
               {lang === 'id' ? 'Abaikan' : 'Dismiss'}
             </button>
@@ -175,28 +187,22 @@ export function HomeLanding() {
         >
           <div>
             <p className="meta-label text-[10px] font-bold text-[#6D28D9]">
-              {lang === 'id'
-                ? 'Skenario Komunitas Terdeteksi'
-                : 'Shared Custom Scenario Loaded'}
+              {lang === 'id' ? 'Skenario Komunitas Terdeteksi' : 'Shared Custom Scenario Loaded'}
               {customScenario.author ? ` · ${customScenario.author}` : ''}
             </p>
             <h2 className="mt-1 display-heading text-2xl font-bold text-[#18181B]">
               {pickText(customScenario.title, lang)}
             </h2>
-            <p className="text-xs text-[#52525B] mt-0.5">
-              {pickText(customScenario.tagline, lang)}
-            </p>
+            <p className="text-xs text-[#52525B] mt-0.5">{pickText(customScenario.tagline, lang)}</p>
           </div>
           <button
             id="btn-play-custom-loaded"
             type="button"
             onClick={() => startScenario(customScenario)}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#8B5CF6] border border-[#7C3AED] border-b-[3px] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#7C3AED] shrink-0"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#8B5CF6] border border-[#7C3AED] border-b-[3px] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#7C3AED] shrink-0"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
-            <span>
-              {lang === 'id' ? 'Mainkan Skenario Ini' : 'Play This Scenario'}
-            </span>
+            <span>{lang === 'id' ? 'Mainkan Skenario Ini' : 'Play This Scenario'}</span>
           </button>
         </motion.div>
       )}
@@ -207,7 +213,10 @@ export function HomeLanding() {
           <div className="inline-flex items-center gap-2 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1">
             <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
             <span className="meta-label text-[10px] font-bold text-[#B45309]">
-              ItsLife · {lang === 'id' ? 'Simulasi Hidup 0 → 80+ · 17 Mini-Game · Gen 2' : 'Life Sandbox Age 0 → 80+ · 17 Mini-Games · Gen 2'}
+              ItsLife ·{' '}
+              {lang === 'id'
+                ? 'Simulasi Hidup 0 → 80+ · 17 Mini-Game · Gen 2'
+                : 'Life Sandbox Age 0 → 80+ · 17 Mini-Games · Gen 2'}
             </span>
           </div>
 
@@ -222,6 +231,59 @@ export function HomeLanding() {
               : 'Live year by year from birth to your golden years—climb 16 career ladders, invest across 16 markets, master 17 interactive mini-games, raise a family, and pass your legacy to Generation 2.'}
           </p>
 
+          {/* 3 Independent Save Slots Quick-Switcher Strip */}
+          <div className="rounded-2xl border border-[#E8E4DC] bg-white p-3 shadow-2xs space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#52525B]">
+                <FolderKanban className="h-3.5 w-3.5 text-[#3B82F6]" />
+                {lang === 'id' ? '3 SLOT HIDUP PARALEL' : '3 PARALLEL LIFE SLOTS'}
+              </span>
+              <span className="font-mono text-[10px] font-bold text-[#71717A] tabular-nums">
+                SLOT {activeSlotId} {lang === 'id' ? 'AKTIF' : 'ACTIVE'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {([1, 2, 3] as const).map((slotId) => {
+                const slotLife = slotId === activeSlotId ? activeLife : saveSlots[slotId]?.life ?? null;
+                const isSelected = activeSlotId === slotId;
+                return (
+                  <button
+                    key={slotId}
+                    type="button"
+                    onClick={() => {
+                      switchSaveSlot(slotId);
+                      if (slotLife) setView('life_play');
+                      else setView('life_setup');
+                    }}
+                    className={`flex min-h-[54px] flex-col justify-between rounded-xl border p-2.5 text-left transition ${
+                      isSelected
+                        ? 'border-[#18181B] bg-[#FAF8F5]'
+                        : 'border-[#E8E4DC] bg-white hover:border-[#3B82F6]'
+                    }`}
+                  >
+                    <span className="font-mono text-[9px] font-extrabold uppercase text-[#71717A]">
+                      SLOT {slotId}
+                    </span>
+                    {slotLife ? (
+                      <div className="mt-0.5 min-w-0">
+                        <p className="truncate text-xs font-extrabold text-[#18181B]">
+                          {slotLife.name.split(' ')[0]}
+                        </p>
+                        <p className="font-mono text-[9px] font-bold text-[#059669] tabular-nums">
+                          {slotLife.age} th · G{slotLife.generation}
+                        </p>
+                      </div>
+                    ) : (
+                      <span className="mt-1 text-[11px] font-semibold text-[#71717A]">
+                        {lang === 'id' ? '+ Kosong' : '+ Empty'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Active Sandbox Life Banner */}
           {activeLife && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5]/90 p-3.5 shadow-2xs">
@@ -234,13 +296,14 @@ export function HomeLanding() {
                   pasFotoYear={activeLife.birthYear}
                 />
                 <div>
-                  <p className="font-mono text-[10px] font-extrabold uppercase text-[#047857]">
-                    {lang === 'id' ? 'HIDUP YANG BERJALAN' : 'ONGOING LIFE'} · GEN {activeLife.generation}
+                  <p className="font-mono text-[10px] font-extrabold uppercase text-[#047857] tabular-nums">
+                    {lang === 'id' ? 'HIDUP YANG BERJALAN' : 'ONGOING LIFE'} · SLOT {activeSlotId} · GEN {activeLife.generation}
                   </p>
-                  <p className="font-display text-sm font-extrabold text-[#18181B]">
-                    {activeLife.name} · {lang === 'id' ? `Umur ${activeLife.age}` : `Age ${activeLife.age}`} · {getCityById(activeLife.cityId).name}
+                  <p className="font-display text-sm font-extrabold text-[#18181B] tabular-nums">
+                    {activeLife.name} · {lang === 'id' ? `Umur ${activeLife.age}` : `Age ${activeLife.age}`} ·{' '}
+                    {getCityById(activeLife.cityId).name}
                   </p>
-                  <p className="font-mono text-[11px] font-bold text-[#059669]">
+                  <p className="font-mono text-[11px] font-bold text-[#059669] tabular-nums">
                     {formatIdr(activeLife.cash)} · {activeLife.currentYear}
                   </p>
                 </div>
@@ -249,7 +312,7 @@ export function HomeLanding() {
                 id="btn-continue-life-sandbox"
                 type="button"
                 onClick={() => setView('life_play')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-xs font-extrabold text-white shadow-2xs hover:bg-[#047857]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-xs font-extrabold text-white shadow-2xs hover:bg-[#047857]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 {lang === 'id' ? 'Lanjutkan Hidup →' : 'Continue Life →'}
@@ -263,7 +326,7 @@ export function HomeLanding() {
               id="btn-start-life-sandbox"
               type="button"
               onClick={() => setView('life_setup')}
-              className="tactile-btn-primary group inline-flex items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
+              className="tactile-btn-primary group inline-flex min-h-[50px] items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
             >
               <span>{lang === 'id' ? 'Mulai Hidup Baru (0 → 80+)' : 'Start New Life (Age 0 → 80+)'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -273,7 +336,7 @@ export function HomeLanding() {
               id="btn-start-main-story"
               type="button"
               onClick={() => setView('creator')}
-              className="inline-flex items-center gap-2 rounded-2xl border-[1.5px] border-[#E8E4DC] border-b-[3px] bg-white px-5 py-3.5 text-sm font-bold text-[#18181B] transition hover:border-[#3B82F6] active:translate-y-[1px]"
+              className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] border-[#E8E4DC] border-b-[3px] bg-white px-5 py-3.5 text-sm font-bold text-[#18181B] transition hover:border-[#3B82F6] active:translate-y-[1px]"
             >
               <Compass className="h-4 w-4 text-[#3B82F6]" />
               <span>{lang === 'id' ? 'Mode Novel 5 Babak' : '5-Chapter Story Mode'}</span>
@@ -284,7 +347,7 @@ export function HomeLanding() {
                 id="btn-resume-saved-run"
                 type="button"
                 onClick={resumeSavedRun}
-                className="inline-flex items-center gap-2 rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>
@@ -309,8 +372,9 @@ export function HomeLanding() {
               <span className="meta-label rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-bold text-[#B45309]">
                 {lang === 'id' ? 'SANDBOX LENGKAP' : 'FULL LIFE SANDBOX'}
               </span>
-              <span className="font-mono text-xs font-semibold text-[#71717A]">
-                {allUnlockedStamps.length}/32 {lang === 'id' ? 'stempel' : 'stamps'} · {archivedLives.length} {lang === 'id' ? 'arsip' : 'lives'}
+              <span className="font-mono text-xs font-semibold text-[#71717A] tabular-nums">
+                {allUnlockedStamps.length}/32 {lang === 'id' ? 'stempel' : 'stamps'} · {archivedLives.length}{' '}
+                {lang === 'id' ? 'arsip' : 'lives'}
               </span>
             </div>
 
@@ -320,8 +384,8 @@ export function HomeLanding() {
               </h2>
               <p className="mt-2 text-xs sm:text-[13px] leading-relaxed text-[#52525B]">
                 {lang === 'id'
-                  ? 'Mulai dari lahir atau SMA di 13 kota, urus slip gaji, BPJS, KPR, 16 instrumen investasi, TemuSapa, hingga Wasiat Generasi 2 & Rewind waktu.'
-                  : 'Start at birth or high school across 13 cities, manage payslips, KPR mortgages, 16 investments, TemuSapa romance, Gen 2 wills & Time-Machine Rewind.'}
+                  ? 'Mulai dari lahir atau SMA di 13 kota, urus slip gaji, BPJS, KPR, 16 instrumen investasi, TemuSapa, bisnis & akuisisi, hingga Dinasti Generasi 2.'
+                  : 'Start at birth or high school across 13 cities, manage payslips, KPR mortgages, 16 investments, TemuSapa romance, startup exits & Gen 2 Dynasties.'}
               </p>
             </div>
 
@@ -355,15 +419,91 @@ export function HomeLanding() {
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFFBEB] px-2.5 py-1 text-[#B45309]">
                 <Sparkles className="h-3.5 w-3.5" />
-                {mainNodeCount}+ {lang === 'id' ? 'novel' : 'story'} · {mainQuestCount} {lang === 'id' ? 'misi' : 'quests'} ({mainUnlocked}/{mainTotalEndings} · {mainKeepsakeCount})
+                {mainNodeCount}+ {lang === 'id' ? 'novel' : 'story'} · {mainQuestCount}{' '}
+                {lang === 'id' ? 'misi' : 'quests'} ({mainUnlocked}/{mainTotalEndings} · {mainKeepsakeCount})
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Daily Seeded Dilemma Feature Strip */}
+      {/* Flagship Daily Seeded Life Sandbox Challenge + Live Top-3 Leaderboard */}
       <section className="mt-10 sm:mt-12">
+        <div className="rounded-3xl border-[1.5px] border-[#BFDBFE] bg-gradient-to-br from-white via-[#EFF6FF]/65 to-[#FAF8FF] p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-white px-3 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#1D4ED8] tabular-nums">
+                  <Trophy className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  {lang === 'id' ? 'TANTANGAN HIDUP HARIAN' : 'DAILY SEEDED LIFE CHALLENGE'} · {todayKey}
+                </span>
+                <span className="rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-[#047857]">
+                  {dailyBoardLive ? 'LIVE SUPABASE' : 'GLOBAL SEED'}
+                </span>
+              </div>
+              <h2 className="display-heading text-xl sm:text-2xl font-extrabold text-[#18181B]">
+                {lang === 'id'
+                  ? 'Benih Takdir Sama · Siapa Paling Sukses Hari Ini?'
+                  : 'Same Starting Fate · Who Builds the Best Life Today?'}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#52525B] max-w-2xl">
+                {lang === 'id'
+                  ? 'Setiap hari satu identitas, kota, dan rng tahunan identik dibuka untuk semua pemain. Selesaikan hidupmu dan catat namamu di papan skor global.'
+                  : 'Every day a shared starting identity, city, and yearly event seed unlocks worldwide. Finish the run to post your score on the live leaderboard.'}
+              </p>
+            </div>
+            <button
+              id="btn-start-daily-life"
+              type="button"
+              onClick={() => {
+                startDailyLifeChallenge();
+                setView('life_play');
+              }}
+              className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#3B82F6] border border-[#2563EB] border-b-[3px] px-5 py-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#2563EB] active:translate-y-[1px]"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>{lang === 'id' ? 'Main Tantangan Harian' : 'Play Daily Life Seed'}</span>
+            </button>
+          </div>
+
+          {dailyTop.length > 0 && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 pt-1">
+              {dailyTop.map((row, i) => (
+                <div
+                  key={row.id}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-[#E8E4DC] bg-white px-3.5 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-extrabold ${
+                        i === 0
+                          ? 'bg-[#F59E0B] text-white'
+                          : i === 1
+                          ? 'bg-[#71717A] text-white'
+                          : 'bg-[#C2410C] text-white'
+                      }`}
+                    >
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-extrabold text-[#18181B]">{row.playerName}</p>
+                      <p className="truncate font-mono text-[9px] text-[#71717A] tabular-nums">
+                        {formatIdr(row.finalNetWorth)} · {row.deathAge} th
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-xs font-extrabold text-[#1D4ED8] tabular-nums">
+                    {row.score.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Daily Seeded Story Dilemma Strip */}
+      <section className="mt-6">
         <button
           id="btn-start-daily"
           type="button"
@@ -391,15 +531,15 @@ export function HomeLanding() {
             </p>
           </div>
 
-          <span className="inline-flex items-center gap-2 self-start sm:self-center rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs font-bold text-[#1D4ED8] transition group-hover:bg-[#3B82F6] group-hover:text-white group-hover:border-[#3B82F6] shrink-0">
+          <span className="inline-flex min-h-[44px] items-center gap-2 self-start sm:self-center rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs font-bold text-[#1D4ED8] transition group-hover:bg-[#3B82F6] group-hover:text-white group-hover:border-[#3B82F6] shrink-0">
             <span>
               {dailyDone
                 ? lang === 'id'
                   ? 'Main Ulang Hari Ini'
                   : 'Replay Today'
                 : lang === 'id'
-                  ? 'Mainkan Hari Ini'
-                  : 'Play Today’s Seed'}
+                ? 'Mainkan Dilema'
+                : 'Play Dilemma'}
             </span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </span>
@@ -441,7 +581,7 @@ export function HomeLanding() {
                     >
                       {pickText(sc.durationLabel, lang)}
                     </span>
-                    <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                    <span className="font-mono text-[11px] font-semibold text-[#71717A] tabular-nums">
                       {unlockedCount}/{totalEnd}
                     </span>
                   </div>
@@ -455,9 +595,7 @@ export function HomeLanding() {
                     </p>
                   </div>
 
-                  <p className="text-xs leading-relaxed text-[#52525B]">
-                    {pickText(sc.tagline, lang)}
-                  </p>
+                  <p className="text-xs leading-relaxed text-[#52525B]">{pickText(sc.tagline, lang)}</p>
                 </div>
 
                 <div className="mt-5 border-t border-[#EFECE5] pt-3 flex items-center justify-between text-xs">
@@ -479,9 +617,7 @@ export function HomeLanding() {
         <div className="rounded-3xl border-[1.5px] border-[#DDD6FE] bg-[#FAF8FF] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
           <div className="space-y-1.5">
             <p className="meta-label text-[10px] font-bold text-[#6D28D9]">
-              {lang === 'id'
-                ? 'STUDIO PENULIS · TANPA SERVER'
-                : 'ZERO-BACKEND AUTHORING'}
+              {lang === 'id' ? 'STUDIO PENULIS · TANPA SERVER' : 'ZERO-BACKEND AUTHORING'}
             </p>
             <h3 className="display-heading text-2xl font-bold text-[#18181B]">
               {lang === 'id'
@@ -498,7 +634,7 @@ export function HomeLanding() {
             id="btn-open-studio"
             type="button"
             onClick={() => setView('studio')}
-            className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[#7C3AED] border-b-[3px] bg-[#8B5CF6] px-5 py-3 text-xs font-bold text-white shadow-xs transition hover:bg-[#7C3AED] active:translate-y-[1px] shrink-0"
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#7C3AED] border-b-[3px] bg-[#8B5CF6] px-5 py-3 text-xs font-bold text-white shadow-xs transition hover:bg-[#7C3AED] active:translate-y-[1px] shrink-0"
           >
             <PenTool className="h-3.5 w-3.5" />
             <span>{UI.studioCta[lang]}</span>
