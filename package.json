@@ -1,0 +1,36 @@
+{
+  "name": "itslife",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ItsLife — A warm, tactile bilingual interactive life narrative game built with React 19, TypeScript, Framer Motion, Web Audio API, and Supabase.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b --noEmit && npm run validate:story && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit",
+    "validate:story": "tsx --tsconfig tsconfig.app.json scripts/validateStory.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "framer-motion": "15.0.2",
+    "lucide-react": "1.91.0",
+    "lz-string": "1.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

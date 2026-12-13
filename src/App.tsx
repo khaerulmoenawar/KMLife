@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
+import { Atmosphere } from '@/types/story';
+import { useGameStore } from '@/store/useGameStore';
+import {
+  decodeChallengeFromSearch,
+  decodeCustomScenarioFromHash,
+} from '@/engine/urlCodec';
+import { AmbientBackdrop } from '@/components/AmbientBackdrop';
+import { TopNav } from '@/components/TopNav';
+import { HomeLanding } from '@/components/HomeLanding';
+import { CharacterCreator } from '@/components/CharacterCreator';
+import { StoryStage } from '@/components/StoryStage';
+import { EndingChronicle } from '@/components/EndingChronicle';
+import { ScenarioStudio } from '@/components/ScenarioStudio';
+import { SlideOverDrawers } from '@/components/SlideOverDrawers';
+import { QuestModal } from '@/components/QuestModal';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+
+export function App() {
+  const view = useGameStore((s) => s.view);
+  const lang = useGameStore((s) => s.lang);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+  const setCustomScenario = useGameStore((s) => s.setCustomScenario);
+  const setIncomingChallenge = useGameStore((s) => s.setIncomingChallenge);
+  const setView = useGameStore((s) => s.setView);
+  const getActiveScenario = useGameStore((s) => s.getActiveScenario);
+  const activeRun = useGameStore((s) => s.activeRun);
+
+  const [atmosphere, setAtmosphere] = useState<Atmosphere>('amber');
+  const [urgentPulse, setUrgentPulse] = useState(false);
+
+  useEffect(() => {
+    const checkUrlLinks = () => {
+      const custom = decodeCustomScenarioFromHash(window.location.hash);
+      if (custom) {
+        setCustomScenario(custom);
+        setView('home');
+      }
+      const challenge = decodeChallengeFromSearch(window.location.search);
+      if (challenge) {
+        setIncomingChallenge(challenge);
+        setView('home');
+      }
+    };
+
+    checkUrlLinks();
+    window.addEventListener('hashchange', checkUrlLinks);
+    return () => window.removeEventListener('hashchange', checkUrlLinks);
+  }, [setCustomScenario, setIncomingChallenge, setView]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    setUrgentPulse(false);
+    if (view === 'home' || view === 'creator') {
+      setAtmosphere('amber');
+    } else if (view === 'studio') {
+      setAtmosphere('indigo');
+    } else if (view === 'ending' && activeRun?.completedEndingId) {
+      const sc = getActiveScenario();
+      const end = sc?.endings[activeRun.completedEndingId];
+      if (end) setAtmosphere(end.atmosphere);
+    }
+  }, [view, activeRun?.completedEndingId, getActiveScenario]);
+
+  // Silent 'M' mute toggle (no visible shortcut banner anywhere)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleMute]);
+
+  const handleAtmosphereChange = useCallback((mood: Atmosphere) => {
+    setAtmosphere(mood);
+  }, []);
+
+  const handleUrgencyChange = useCallback((urgent: boolean) => {
+    setUrgentPulse(urgent);
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <div className="relative flex min-h-dvh flex-col text-[#18181B]">
+          <AmbientBackdrop atmosphere={atmosphere} urgentPulse={urgentPulse} />
+          <TopNav />
+
+          {view === 'home' && <HomeLanding />}
+          {view === 'creator' && <CharacterCreator />}
+          {view === 'play' && (
+            <StoryStage
+              onAtmosphereChange={handleAtmosphereChange}
+              onUrgencyChange={handleUrgencyChange}
+            />
+          )}
+          {view === 'ending' && <EndingChronicle />}
+          {view === 'studio' && <ScenarioStudio />}
+
+          <SlideOverDrawers />
+          <QuestModal />
+
+          {/* Clean uncluttered bottom stage (zero keyboard shortcut hints) */}
+          {view !== 'play' && (
+            <footer className="relative z-10 border-t border-[#E8E4DC] bg-[#FAF8F5]/70 py-5 text-center">
+              <p className="font-mono text-[11px] font-medium tracking-[0.12em] text-[#71717A] uppercase">
+                ItsLife ·{' '}
+                {lang === 'id'
+                  ? 'Hidup cuma sekali, kecuali di sini.'
+                  : 'You only live once, except right here.'}
+              </p>
+            </footer>
+          )}
+        </div>
+      </MotionConfig>
+    </ErrorBoundary>
+  );
+}
+
+export default App;

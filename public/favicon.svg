@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="18" fill="#FAF8F5"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" stroke="#E8E4DC" stroke-width="2.5"/>
+  <!-- Warm sunlit base halo -->
+  <circle cx="32" cy="34" r="19" fill="#FEF3C7" fill-opacity="0.7"/>
+  <!-- Playful branching life paths -->
+  <path d="M32 49V33" stroke="#18181B" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M32 34C32 25 22 25 19 18" stroke="#FF6B6B" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M32 34C32 25 42 25 45 18" stroke="#10B981" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M32 34V16" stroke="#3B82F6" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Vibrant node dots -->
+  <circle cx="19" cy="17" r="4.5" fill="#FF6B6B"/>
+  <circle cx="32" cy="14" r="4.5" fill="#3B82F6"/>
+  <circle cx="45" cy="17" r="4.5" fill="#10B981"/>
+  <circle cx="32" cy="49" r="4" fill="#F59E0B"/>
+</svg>
