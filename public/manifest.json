@@ -2,7 +2,7 @@
   "name": "ItsLife by KM",
   "short_name": "ItsLife by KM",
   "description": "Hidup cuma sekali, kecuali di sini. Playful, heartfelt bilingual interactive life narrative game with branching timelines, daily dilemmas, and shareable ending cards.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#FAF8F5",
@@ -11,7 +11,7 @@
   "categories": ["games", "entertainment"],
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "./favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

@@ -346,7 +346,7 @@ export function decodeSharedLife(token: string): SharedLifeSummary | null {
 export function buildCompareLifeUrl(summary: SharedLifeSummary): string {
   const siteBase =
     (import.meta.env.VITE_SITE_URL as string | undefined)?.replace(/\/+$/, '') ||
-    (typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : 'https://itslife.vercel.app');
+    (typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : 'https://khaerulmoenawar.github.io/KMLife/');
   const encoded = encodeSharedLife(summary);
   return `${siteBase}?life=${encoded}`;
 }
