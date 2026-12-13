@@ -63,14 +63,28 @@ npm run build
 
 ---
 
-## Optional One-Click Supabase Setup
+## Supabase Setup (Live Telemetry, Ghost Echoes & Cloud Sync)
 
-ItsLife works out of the box with zero configuration (gracefully falling back to local persistence and realistic telemetry baselines). To enable **live global choice percentages**, **real ending rarities**, **Ghost Echoes**, and **cross-device anonymous cloud sync**:
+ItsLife works out of the box with zero configuration (gracefully falling back to local persistence and realistic telemetry baselines). To enable **live global choice percentages**, **real ending rarities**, **Ghost Echoes**, and **anonymous cloud archive sync**:
 
 1. Create a free project at [supabase.com](https://supabase.com).
-2. Enable **Anonymous Sign-Ins** under **Authentication → Providers**.
-3. Run the entire contents of [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor.
-4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+2. Enable **Anonymous Sign-Ins** under **Authentication → Providers → Allow anonymous sign-ins** (required for Ghost Echo submissions and cloud profile sync).
+3. Run the entire contents of [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor (creates RLS-protected tables + atomic RPCs).
+4. Copy `.env.example` to `.env.local` and fill in your credentials:
+   - `VITE_SUPABASE_URL` — your project API URL (`https://<ref>.supabase.co`)
+   - `VITE_SUPABASE_PUBLISHABLE_KEY` — your project publishable key (`sb_publishable_...`; legacy `VITE_SUPABASE_ANON_KEY` is also accepted as a fallback)
+
+---
+
+## Deploy to Vercel
+
+1. Import this GitHub repository in [vercel.com/new](https://vercel.com/new).
+2. Vercel auto-detects [`vercel.json`](./vercel.json) (`framework: vite`, build command `npm run build`, output directory `dist`, SPA rewrites, and `/api/og` serverless function).
+3. In **Project Settings → Environment Variables**, add:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`
+   - `VITE_SITE_URL` *(optional — e.g. your custom domain or `https://<project>.vercel.app`)*
+4. Click **Deploy** (or push to `main` for automatic deployments).
 
 ---
 

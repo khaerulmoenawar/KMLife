@@ -24,11 +24,16 @@ export function App() {
   const setCustomScenario = useGameStore((s) => s.setCustomScenario);
   const setIncomingChallenge = useGameStore((s) => s.setIncomingChallenge);
   const setView = useGameStore((s) => s.setView);
+  const hydrateFromCloud = useGameStore((s) => s.hydrateFromCloud);
   const getActiveScenario = useGameStore((s) => s.getActiveScenario);
   const activeRun = useGameStore((s) => s.activeRun);
 
   const [atmosphere, setAtmosphere] = useState<Atmosphere>('amber');
   const [urgentPulse, setUrgentPulse] = useState(false);
+
+  useEffect(() => {
+    void hydrateFromCloud();
+  }, [hydrateFromCloud]);
 
   useEffect(() => {
     const checkUrlLinks = () => {

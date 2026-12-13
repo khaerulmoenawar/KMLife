@@ -25,8 +25,7 @@ create table if not exists public.choice_telemetry (
   primary key (scenario_id, node_id, choice_id)
 );
 
-create index if not exists choice_telemetry_node_idx
-  on public.choice_telemetry (scenario_id, node_id);
+-- Note: primary key (scenario_id, node_id, choice_id) already indexes (scenario_id, node_id) lookups.
 
 alter table public.choice_telemetry enable row level security;
 
@@ -51,6 +50,7 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+#variable_conflict use_column
 begin
   if char_length(p_scenario_id) not between 1 and 64
      or char_length(p_node_id) not between 1 and 64
@@ -60,7 +60,7 @@ begin
 
   insert into public.choice_telemetry (scenario_id, node_id, choice_id, vote_count, updated_at)
   values (p_scenario_id, p_node_id, p_choice_id, 1, now())
-  on conflict (scenario_id, node_id, choice_id)
+  on conflict on constraint choice_telemetry_pkey
   do update set
     vote_count = public.choice_telemetry.vote_count + 1,
     updated_at = now();
@@ -87,8 +87,7 @@ create table if not exists public.ending_telemetry (
   primary key (scenario_id, ending_id)
 );
 
-create index if not exists ending_telemetry_scenario_idx
-  on public.ending_telemetry (scenario_id);
+-- Note: primary key (scenario_id, ending_id) already indexes scenario_id lookups.
 
 alter table public.ending_telemetry enable row level security;
 
@@ -111,6 +110,7 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+#variable_conflict use_column
 begin
   if char_length(p_scenario_id) not between 1 and 64
      or char_length(p_ending_id) not between 1 and 64 then
@@ -119,7 +119,7 @@ begin
 
   insert into public.ending_telemetry (scenario_id, ending_id, unlock_count, updated_at)
   values (p_scenario_id, p_ending_id, 1, now())
-  on conflict (scenario_id, ending_id)
+  on conflict on constraint ending_telemetry_pkey
   do update set
     unlock_count = public.ending_telemetry.unlock_count + 1,
     updated_at = now();
@@ -141,7 +141,9 @@ create table if not exists public.player_profiles (
   user_id uuid primary key references auth.users(id) on delete cascade,
   display_name text not null default 'Pengelana' check (char_length(display_name) between 1 and 32),
   unlocked_endings jsonb not null default '{}'::jsonb,
+  discovered_nodes jsonb not null default '{}'::jsonb,
   discovered_keepsakes text[] not null default '{}'::text[],
+  daily_completed_dates text[] not null default '{}'::text[],
   total_runs integer not null default 0 check (total_runs >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -236,6 +238,11 @@ declare
 begin
   if v_uid is null then
     raise exception 'Authentication required (enable Anonymous Sign-Ins in Supabase Auth)';
+  end if;
+
+  if char_length(p_scenario_id) not between 1 and 64
+     or char_length(p_node_id) not between 1 and 64 then
+    raise exception 'Invalid scenario or node identifier';
   end if;
 
   if char_length(v_clean_msg) not between 4 and 140 then

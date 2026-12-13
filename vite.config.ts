@@ -25,6 +25,9 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('framer-motion')) return 'motion';
           if (id.includes('@supabase')) return 'supabase';
+          if (id.includes('/src/data/stories/')) return 'story-chapters';
+          if (id.includes('/src/data/sideMissions/')) return 'story-missions';
+          if (id.includes('/src/data/')) return 'story-library';
           return undefined;
         },
       },

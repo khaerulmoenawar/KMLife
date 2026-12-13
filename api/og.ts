@@ -1,5 +1,5 @@
 /**
- * Dynamic Open Graph SVG card generator for Vercel / Netlify Edge deployment.
+ * Dynamic Open Graph SVG card generator for Vercel Functions (ESM Web Standard).
  * Usage: /api/og?title=Penjaga+Kaset+Hujan&archetype=Pengarsip+Waktu&rarity=3.2
  */
 
@@ -12,14 +12,8 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
-export default function handler(
-  req: { url?: string },
-  res: {
-    setHeader: (name: string, value: string) => void;
-    status: (code: number) => { send: (body: string) => void };
-  }
-) {
-  const url = new URL(req.url ?? '/', 'https://itslife.vercel.app');
+export function GET(request: Request): Response {
+  const url = new URL(request.url);
   const title = escapeXml(
     (url.searchParams.get('title') || 'ItsLife').slice(0, 48)
   );
@@ -57,9 +51,14 @@ export default function handler(
     <text x="96" y="286" fill="#18181B" font-family="system-ui, sans-serif" font-weight="800" font-size="78">${title}</text>
     <text x="96" y="358" fill="#52525B" font-family="system-ui, sans-serif" font-weight="500" font-size="32">${archetype}</text>
     ${badge}
+    <text x="936" y="538" fill="#71717A" font-family="monospace" font-weight="600" font-size="16" letter-spacing="2">CRAFTED BY KM</text>
   </svg>`;
 
-  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
-  res.status(200).send(svg);
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+    },
+  });
 }

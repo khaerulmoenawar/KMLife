@@ -20,7 +20,7 @@
   <rect x="44" y="44" width="1112" height="542" rx="32" fill="#FFFFFF" fill-opacity="0.88" stroke="#E8E4DC" stroke-width="2"/>
 
   <!-- Brand Pill -->
-  <rect x="96" y="100" width="330" height="40" rx="20" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.5"/>
+  <rect x="96" y="100" width="424" height="40" rx="20" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.5"/>
   <text x="118" y="126" fill="#B45309" font-family="system-ui, sans-serif" font-weight="700" font-size="15" letter-spacing="2.5">INTERACTIVE LIFE STORY · ID &amp; EN</text>
 
   <text x="96" y="270" fill="#18181B" font-family="system-ui, sans-serif" font-weight="800" font-size="112" letter-spacing="-3">ItsLife</text>
@@ -28,15 +28,16 @@
 
   <!-- Colorful stat chips -->
   <rect x="96" y="410" width="150" height="44" rx="22" fill="#ECFDF5" stroke="#A7F3D0"/>
-  <text x="122" y="438" fill="#047857" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Ketahanan</text>
+  <text x="171" y="438" text-anchor="middle" fill="#047857" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Ketahanan</text>
   <rect x="260" y="410" width="150" height="44" rx="22" fill="#EFF6FF" stroke="#BFDBFE"/>
-  <text x="285" y="438" fill="#1D4ED8" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kejernihan</text>
+  <text x="335" y="438" text-anchor="middle" fill="#1D4ED8" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kejernihan</text>
   <rect x="424" y="410" width="150" height="44" rx="22" fill="#FFF1F2" stroke="#FECDD3"/>
-  <text x="451" y="438" fill="#E11D48" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kedekatan</text>
+  <text x="499" y="438" text-anchor="middle" fill="#E11D48" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kedekatan</text>
   <rect x="588" y="410" width="166" height="44" rx="22" fill="#FFFBEB" stroke="#FDE68A"/>
-  <text x="612" y="438" fill="#B45309" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kemandirian</text>
+  <text x="671" y="438" text-anchor="middle" fill="#B45309" font-family="system-ui, sans-serif" font-weight="600" font-size="18">Kemandirian</text>
 
   <text x="96" y="516" fill="#71717A" font-family="system-ui, sans-serif" font-size="21">Branching Timeline · Daily Dilemma · Tree of Fate · Scenario Studio</text>
+  <text x="1090" y="516" text-anchor="end" fill="#71717A" font-family="monospace" font-weight="600" font-size="16" letter-spacing="2">CRAFTED BY KM</text>
 
   <!-- Playful Vector Logo Mark on Right -->
   <g transform="translate(860, 175)">

@@ -35,12 +35,16 @@ export function decodeCustomScenarioFromHash(hash: string): Scenario | null {
   }
 }
 
+function getBaseOrigin(): string {
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}${window.location.pathname}`;
+  }
+  const envSite = (import.meta.env?.VITE_SITE_URL as string | undefined)?.replace(/\/+$/, '');
+  return envSite ? `${envSite}/` : 'https://itslife.vercel.app/';
+}
+
 export function buildCustomScenarioShareUrl(scenario: Scenario): string {
-  const origin =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : 'https://itslife.vercel.app/';
-  return `${origin}${encodeCustomScenarioToHash(scenario)}`;
+  return `${getBaseOrigin()}${encodeCustomScenarioToHash(scenario)}`;
 }
 
 export function encodeChallengePayload(payload: ChallengePayload): string {
@@ -73,9 +77,5 @@ export function decodeChallengeFromSearch(
 }
 
 export function buildChallengeShareUrl(payload: ChallengePayload): string {
-  const origin =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : 'https://itslife.vercel.app/';
-  return `${origin}?${CHALLENGE_QUERY_KEY}=${encodeChallengePayload(payload)}`;
+  return `${getBaseOrigin()}?${CHALLENGE_QUERY_KEY}=${encodeChallengePayload(payload)}`;
 }

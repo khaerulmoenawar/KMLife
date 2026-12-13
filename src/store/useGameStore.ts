@@ -36,6 +36,7 @@ import { getInitialNpcAffinities } from '@/data/npcs';
 import { getTodayDateSeed } from '@/engine/prng';
 import { soundEngine, triggerHaptic } from '@/engine/audio';
 import {
+  fetchCloudProfile,
   recordChoiceVote,
   recordEndingUnlock,
   syncCloudProfile,
@@ -137,6 +138,7 @@ interface GameStoreState {
   setCustomScenario: (scenario: Scenario | null) => void;
   setIncomingChallenge: (challenge: ChallengePayload | null) => void;
   clearNewKeepsakeToast: () => void;
+  hydrateFromCloud: () => Promise<void>;
 
   startScenario: (
     scenario: Scenario,
@@ -164,6 +166,24 @@ interface GameStoreState {
 function uniquePush(list: string[] | undefined, value: string): string[] {
   const existing = list ?? [];
   return existing.includes(value) ? existing : [...existing, value];
+}
+
+function mergeUniqueLists(a: string[] | undefined, b: string[] | undefined): string[] {
+  const set = new Set<string>([...(a ?? []), ...(b ?? [])]);
+  return Array.from(set);
+}
+
+function mergeRecordLists(
+  local: Record<string, string[]>,
+  remote: Record<string, string[]>
+): Record<string, string[]> {
+  const merged: Record<string, string[]> = { ...local };
+  for (const [key, list] of Object.entries(remote)) {
+    if (Array.isArray(list)) {
+      merged[key] = mergeUniqueLists(merged[key], list);
+    }
+  }
+  return merged;
 }
 
 export const useGameStore = create<GameStoreState>()(
@@ -233,6 +253,24 @@ export const useGameStore = create<GameStoreState>()(
       setIncomingChallenge: (challenge) => set({ incomingChallenge: challenge }),
 
       clearNewKeepsakeToast: () => set({ newlyUnlockedKeepsakeId: null }),
+
+      hydrateFromCloud: async () => {
+        const cloud = await fetchCloudProfile();
+        if (!cloud) return;
+        set((state) => ({
+          playerName: state.playerName || cloud.displayName.slice(0, 28),
+          unlockedEndings: mergeRecordLists(state.unlockedEndings, cloud.unlockedEndings),
+          discoveredNodes: mergeRecordLists(state.discoveredNodes, cloud.discoveredNodes),
+          discoveredKeepsakes: mergeUniqueLists(
+            state.discoveredKeepsakes,
+            cloud.discoveredKeepsakes
+          ),
+          dailyCompletedDates: mergeUniqueLists(
+            state.dailyCompletedDates,
+            cloud.dailyCompletedDates
+          ),
+        }));
+      },
 
       getActiveScenario: () => {
         const { activeRun, customScenario } = get();
@@ -672,7 +710,9 @@ export const useGameStore = create<GameStoreState>()(
           void syncCloudProfile({
             displayName: run.profile?.name || state.playerName || 'Pengelana',
             unlockedEndings: updatedEndings,
+            discoveredNodes: state.discoveredNodes,
             discoveredKeepsakes: state.discoveredKeepsakes,
+            dailyCompletedDates: updatedDailyDates,
             totalRuns: state.completedRuns.length + 1,
             lastStats: run.stats,
           });

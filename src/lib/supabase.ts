@@ -37,7 +37,7 @@ const SEEDED_ECHOES: GhostEcho[] = [
   {
     id: 'seed-1',
     scenarioId: 'main-life',
-    nodeId: 'a1_01_veranda',
+    nodeId: 'c1_01_veranda',
     message: 'Dulu kupikir pergi sejauh mungkin itu satu-satunya cara tumbuh. Ternyata pulang juga butuh nyali.',
     authorTag: 'R. · Jogja',
     lang: 'id',
@@ -46,7 +46,7 @@ const SEEDED_ECHOES: GhostEcho[] = [
   {
     id: 'seed-2',
     scenarioId: 'main-life',
-    nodeId: 'a1_01_veranda',
+    nodeId: 'c1_01_veranda',
     message: 'Took the Jakarta train at 18 in real life. Still remember the smell of fried snacks on the porch.',
     authorTag: 'D. · Depok',
     lang: 'en',
@@ -55,7 +55,7 @@ const SEEDED_ECHOES: GhostEcho[] = [
   {
     id: 'seed-3',
     scenarioId: 'main-life',
-    nodeId: 'a1_03_station_goodbye',
+    nodeId: 'c1_04_tugu_platform',
     message: 'Jangan biarkan peluit kereta yang memutuskan kalimatmu.',
     authorTag: 'A. · Solo',
     lang: 'id',
@@ -64,47 +64,83 @@ const SEEDED_ECHOES: GhostEcho[] = [
   {
     id: 'seed-4',
     scenarioId: 'main-life',
-    nodeId: 'a2_03_payday_temptation',
+    nodeId: 'c2_01_kos_offers',
+    message: 'Kamar kos pertama selalu terlalu sempit untuk koper, tapi anehnya cukup lega untuk rencana sepuluh tahun.',
+    authorTag: 'B. · Setiabudi',
+    lang: 'id',
+    createdAt: '2026-11-26T18:10:00Z',
+  },
+  {
+    id: 'seed-5',
+    scenarioId: 'main-life',
+    nodeId: 'c2_04_thin_week',
     message: 'Pinjol itu kelihatan kecil cuma di hari pertama. Tolong jangan klik kalau masih ada jalan lain.',
     authorTag: 'M. · Tebet',
     lang: 'id',
     createdAt: '2026-11-28T08:05:00Z',
   },
   {
-    id: 'seed-5',
+    id: 'seed-6',
     scenarioId: 'main-life',
-    nodeId: 'a2_05_nadia_reunion',
+    nodeId: 'c2_07_menteng_rain',
     message: 'If you kept the unstamped letter, put it on the saucer. Some chances never circle back twice.',
     authorTag: 'K. · Bandung',
     lang: 'en',
     createdAt: '2026-12-01T16:40:00Z',
   },
   {
-    id: 'seed-6',
+    id: 'seed-7',
     scenarioId: 'main-life',
-    nodeId: 'a3_03_hospital_call',
+    nodeId: 'c3_04_er_call',
     message: 'Presentasi selalu bisa diganti minggu depan. Telepon pukul dua pagi cuma datang sekali.',
     authorTag: 'N. · Sleman',
     lang: 'id',
     createdAt: '2026-12-05T02:30:00Z',
   },
   {
-    id: 'seed-7',
+    id: 'seed-8',
     scenarioId: 'main-life',
-    nodeId: 'a4_04_final_crossroads',
+    nodeId: 'c4_04_bima_scandal',
+    message: 'Simpan semua catatan rapat sebelum ruangannya mendadak berubah dingin.',
+    authorTag: 'T. · Kuningan',
+    lang: 'id',
+    createdAt: '2026-12-07T19:40:00Z',
+  },
+  {
+    id: 'seed-9',
+    scenarioId: 'main-life',
+    nodeId: 'c5_04_year_end_kettle',
     message: 'At thirty-four, the things I guard most are smaller than I ever imagined at seventeen.',
     authorTag: 'S. · Surabaya',
     lang: 'en',
     createdAt: '2026-12-09T21:10:00Z',
   },
   {
-    id: 'seed-8',
+    id: 'seed-10',
     scenarioId: 'whatif-gambir',
     nodeId: 'gb_01_thamrin',
     message: 'Turun dari taksi. Sepatu basah bisa dikeringkan, pintu kereta tidak.',
     authorTag: 'F. · Menteng',
     lang: 'id',
     createdAt: '2026-12-10T23:45:00Z',
+  },
+  {
+    id: 'seed-11',
+    scenarioId: 'whatif-bookshop',
+    nodeId: 'bk_01_inventory',
+    message: 'A bookshop is never just shelves—check who still sits in the corner after six.',
+    authorTag: 'H. · Prawirotaman',
+    lang: 'en',
+    createdAt: '2026-12-11T10:15:00Z',
+  },
+  {
+    id: 'seed-12',
+    scenarioId: 'whatif-cafe-lease',
+    nodeId: 'cf_01_notice',
+    message: 'Jangan pernah jual resep tahun pertamamu cuma karena takut pindah gang.',
+    authorTag: 'Y. · Kemang',
+    lang: 'id',
+    createdAt: '2026-12-12T07:30:00Z',
   },
 ];
 
@@ -281,10 +317,63 @@ export async function submitGhostEcho(params: {
   }
 }
 
+export interface CloudProfileSnapshot {
+  displayName: string;
+  unlockedEndings: Record<string, string[]>;
+  discoveredNodes: Record<string, string[]>;
+  discoveredKeepsakes: string[];
+  dailyCompletedDates: string[];
+  totalRuns: number;
+}
+
+export async function fetchCloudProfile(): Promise<CloudProfileSnapshot | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    const userId = sessionData.session?.user?.id;
+    if (!userId) return null;
+
+    const { data, error } = await client
+      .from('player_profiles')
+      .select(
+        'display_name, unlocked_endings, discovered_nodes, discovered_keepsakes, daily_completed_dates, total_runs'
+      )
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+
+    return {
+      displayName: typeof data.display_name === 'string' ? data.display_name : '',
+      unlockedEndings:
+        data.unlocked_endings && typeof data.unlocked_endings === 'object'
+          ? (data.unlocked_endings as Record<string, string[]>)
+          : {},
+      discoveredNodes:
+        data.discovered_nodes && typeof data.discovered_nodes === 'object'
+          ? (data.discovered_nodes as Record<string, string[]>)
+          : {},
+      discoveredKeepsakes: Array.isArray(data.discovered_keepsakes)
+        ? (data.discovered_keepsakes as string[])
+        : [],
+      dailyCompletedDates: Array.isArray(data.daily_completed_dates)
+        ? (data.daily_completed_dates as string[])
+        : [],
+      totalRuns: Number(data.total_runs) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function syncCloudProfile(profile: {
   displayName: string;
   unlockedEndings: Record<string, string[]>;
+  discoveredNodes?: Record<string, string[]>;
   discoveredKeepsakes: string[];
+  dailyCompletedDates?: string[];
   totalRuns: number;
   lastStats?: Stats;
 }): Promise<boolean> {
@@ -298,9 +387,11 @@ export async function syncCloudProfile(profile: {
     const { error } = await client.from('player_profiles').upsert(
       {
         user_id: userId,
-        display_name: profile.displayName.slice(0, 32),
+        display_name: (profile.displayName.trim() || 'Pengelana').slice(0, 32),
         unlocked_endings: profile.unlockedEndings,
+        discovered_nodes: profile.discoveredNodes ?? {},
         discovered_keepsakes: profile.discoveredKeepsakes,
+        daily_completed_dates: profile.dailyCompletedDates ?? [],
         total_runs: profile.totalRuns,
         updated_at: new Date().toISOString(),
       },
