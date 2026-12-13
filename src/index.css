@@ -21,37 +21,45 @@
 }
 
 @layer base {
-  html {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
     background-color: #faf8f5;
     color: #18181b;
     font-family: var(--font-sans);
-    scroll-behavior: smooth;
-    overflow-x: clip;
-    overscroll-behavior-y: none;
+    overflow: hidden;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
-  }
-
-  body {
-    margin: 0;
-    min-height: 100dvh;
-    background-color: #faf8f5;
-    color: #18181b;
-    overflow-x: clip;
-    overscroll-behavior-y: none;
   }
 
   button,
   a,
   [role="button"] {
     cursor: pointer;
+    touch-action: manipulation;
   }
 }
 
-/* Warm Elevated Tactile Paper Surfaces */
+/* Native-app style viewport scroll shell — physically prevents iOS Safari/Brave & Chrome pull-to-refresh */
+#app-scroll-container {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* Warm Elevated Tactile Paper Surfaces (zero expensive mobile backdrop-filter) */
 .tactile-surface {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.98);
   border: 1.5px solid #e8e4dc;
   box-shadow:
     0 1px 2px rgba(24, 24, 27, 0.03),
@@ -109,16 +117,6 @@
 .tactile-btn-primary:active {
   transform: translateY(1px);
   border-bottom-width: 1.5px;
-}
-
-/* Subtle warm paper texture overlay (light & airy, never muddy) */
-.paper-grain-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 40;
-  opacity: 0.022;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
 /* Expressive Display & Narrative Typography */

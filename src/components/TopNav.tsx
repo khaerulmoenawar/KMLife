@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   Cloud,
+  CloudOff,
   Compass,
   History,
   PenTool,
@@ -47,7 +48,7 @@ export function TopNav() {
     : 0;
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[#E8E4DC] bg-[#FAF8F5]/88 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 w-full border-b border-[#E8E4DC] bg-[#FAF8F5]/96 sm:backdrop-blur-sm">
       <div className="mx-auto flex h-15 max-w-5xl items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6">
         {/* Clean Brand Header: ItsLife by KM ONLY */}
         <div className="flex min-w-0 items-center">
@@ -160,14 +161,16 @@ export function TopNav() {
             </div>
           )}
 
-          {/* Account Status Pill: Guest ("Tamu · Login") OR Logged-In ("@username · Cloud Synced") */}
+          {/* Account Status Pill: Guest ("Tamu · Login") OR Logged-In ("@username · Cloud Synced / Lokal") */}
           <button
             id="nav-account-btn"
             type="button"
             onClick={() => openAccountModal(account ? undefined : 'login')}
-            className={`flex h-8.5 max-w-[110px] sm:max-w-none items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-xs font-bold shadow-2xs transition ${
+            className={`flex h-8.5 max-w-[116px] sm:max-w-none items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-xs font-bold shadow-2xs transition ${
               account
-                ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                ? account.isLive
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                  : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]'
                 : 'border-[#E8E4DC] bg-white text-[#3F3F46] hover:border-[#3B82F6] hover:text-[#1D4ED8]'
             }`}
             aria-label={
@@ -180,20 +183,30 @@ export function TopNav() {
           >
             {account ? (
               <>
-                <Cloud
-                  className={`h-3.5 w-3.5 shrink-0 text-[#10B981] ${
-                    syncStatus === 'syncing' ? 'animate-pulse' : ''
-                  }`}
-                />
+                {account.isLive ? (
+                  <Cloud
+                    className={`h-3.5 w-3.5 shrink-0 text-[#10B981] ${
+                      syncStatus === 'syncing' ? 'animate-pulse' : ''
+                    }`}
+                  />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                )}
                 <span className="truncate font-mono text-[11px] font-extrabold">
                   @{account.username}
                 </span>
-                <span className="hidden md:inline-block rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-[#059669]">
+                <span
+                  className={`hidden md:inline-block rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
+                    account.isLive ? 'text-[#059669]' : 'text-[#B45309]'
+                  }`}
+                >
                   {syncStatus === 'syncing'
-                    ? lang === 'id'
-                      ? 'Sync…'
-                      : 'Sync…'
-                    : 'Cloud Synced'}
+                    ? 'Sync…'
+                    : account.isLive
+                    ? 'Cloud Synced'
+                    : lang === 'id'
+                    ? 'Lokal Saja'
+                    : 'Local Only'}
                 </span>
               </>
             ) : (
@@ -203,7 +216,7 @@ export function TopNav() {
                   {lang === 'id' ? 'Tamu' : 'Guest'}
                 </span>
                 <span className="rounded-md bg-[#EFF6FF] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#1D4ED8]">
-                  {lang === 'id' ? 'Login' : 'Login'}
+                  Login
                 </span>
               </>
             )}

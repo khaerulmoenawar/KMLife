@@ -5,6 +5,7 @@ import {
   Calendar,
   CheckCircle2,
   Cloud,
+  CloudOff,
   Compass,
   FolderKanban,
   GitBranch,
@@ -365,12 +366,30 @@ export function HomeLanding() {
                   id="btn-open-auth-landing"
                   type="button"
                   onClick={() => openAccountModal()}
-                  className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-xs font-extrabold text-[#047857] transition hover:bg-[#D1FAE5]"
+                  className={`inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] px-4 py-3 text-xs font-extrabold transition ${
+                    account.isLive
+                      ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                      : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]'
+                  }`}
                 >
-                  <Cloud className="h-4 w-4 text-[#10B981]" />
+                  {account.isLive ? (
+                    <Cloud className="h-4 w-4 text-[#10B981]" />
+                  ) : (
+                    <CloudOff className="h-4 w-4 text-[#D97706]" />
+                  )}
                   <span className="font-mono">@{account.username}</span>
-                  <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-[#059669]">
-                    {syncStatus === 'syncing' ? 'Sync…' : 'Cloud Synced'}
+                  <span
+                    className={`rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
+                      account.isLive ? 'text-[#059669]' : 'text-[#B45309]'
+                    }`}
+                  >
+                    {syncStatus === 'syncing'
+                      ? 'Sync…'
+                      : account.isLive
+                      ? 'Cloud Synced'
+                      : lang === 'id'
+                      ? 'Lokal · Sinkronkan'
+                      : 'Local · Sync'}
                   </span>
                 </button>
               </div>

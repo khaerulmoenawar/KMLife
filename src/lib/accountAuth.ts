@@ -233,8 +233,143 @@ function isCloudSavePayload(raw: unknown): raw is AccountCloudSavePayload {
   return obj.v === 1 && typeof obj.life === 'object' && obj.life !== null;
 }
 
+type CloudAccountRpcName =
+  | 'register_player_account'
+  | 'login_player_account'
+  | 'get_player_account_session'
+  | 'sync_player_account_save'
+  | 'logout_player_account';
+
+// Cache whether same-origin /api/account exists on this deployment (true on Vercel, false on static GitHub Pages / Vite dev)
+let sameOriginProxyState: 'unknown' | 'available' | 'unavailable' = 'unknown';
+
+function canTrySameOriginProxy(): boolean {
+  if (sameOriginProxyState === 'unavailable') return false;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+  const loc = window.location;
+  if (!loc || typeof loc.protocol !== 'string' || typeof loc.hostname !== 'string') return false;
+  if (loc.protocol !== 'https:' && loc.protocol !== 'http:') return false;
+  if (loc.hostname.endsWith('.github.io')) {
+    sameOriginProxyState = 'unavailable';
+    return false;
+  }
+  return true;
+}
+
+async function callViaSameOriginProxy(
+  rpc: CloudAccountRpcName,
+  params: Record<string, unknown>
+): Promise<{ reachable: boolean; data?: Record<string, unknown> }> {
+  if (!canTrySameOriginProxy()) return { reachable: false };
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? globalThis.setTimeout(() => controller.abort(), 11_000) : null;
+
+  try {
+    const response = await fetch('/api/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rpc, params }),
+      signal: controller?.signal,
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      // Static host (e.g. local Vite dev or static mirror) without serverless /api/account
+      sameOriginProxyState = 'unavailable';
+      return { reachable: false };
+    }
+
+    if (!response.ok) {
+      return { reachable: false };
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      // SPA HTML fallback returned 200 index.html instead of JSON API
+      sameOriginProxyState = 'unavailable';
+      return { reachable: false };
+    }
+
+    const parsed = (await response.json()) as Record<string, unknown>;
+    if (parsed && parsed.ok === true && parsed.rpcData && typeof parsed.rpcData === 'object') {
+      sameOriginProxyState = 'available';
+      return { reachable: true, data: parsed.rpcData as Record<string, unknown> };
+    }
+    return { reachable: false };
+  } catch {
+    return { reachable: false };
+  } finally {
+    if (timer !== null) globalThis.clearTimeout(timer);
+  }
+}
+
+async function callDirectSupabaseRpc(
+  rpc: CloudAccountRpcName,
+  params: Record<string, unknown>
+): Promise<{ reachable: boolean; data?: Record<string, unknown> }> {
+  const client = getSupabaseClient();
+  if (!client || !isSupabaseConfigured()) return { reachable: false };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { data, error } = await client.rpc(rpc, params);
+      if (!error && data && typeof data === 'object') {
+        return { reachable: true, data: data as Record<string, unknown> };
+      }
+    } catch {
+      // Retry once after brief backoff for mobile network hiccups
+    }
+    if (attempt === 0) {
+      await new Promise((r) => globalThis.setTimeout(r, 350));
+    }
+  }
+  return { reachable: false };
+}
+
+/**
+ * Calls the cloud account RPC using same-origin /api/account first (bypasses ISP blocks & CORS),
+ * then falls back seamlessly to direct Supabase RPC (for GitHub Pages & local dev).
+ */
+async function callCloudAccountRpc(
+  rpc: CloudAccountRpcName,
+  params: Record<string, unknown>
+): Promise<{ reachable: boolean; data?: Record<string, unknown> }> {
+  const proxyRes = await callViaSameOriginProxy(rpc, params);
+  if (proxyRes.reachable && proxyRes.data) {
+    return proxyRes;
+  }
+  return callDirectSupabaseRpc(rpc, params);
+}
+
+export function stripCheckpointsFromPayload(
+  payload: AccountCloudSavePayload
+): AccountCloudSavePayload {
+  const nextSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {};
+  for (const key of [1, 2, 3] as const) {
+    const slot = payload.life.saveSlots[key];
+    if (slot && slot.life) {
+      nextSlots[key] = {
+        ...slot,
+        life: {
+          ...slot.life,
+          checkpoints: [],
+          diary: Array.isArray(slot.life.diary) ? slot.life.diary.slice(0, 60) : [],
+          ledger: Array.isArray(slot.life.ledger) ? slot.life.ledger.slice(0, 60) : [],
+        },
+      };
+    }
+  }
+  return {
+    ...payload,
+    life: {
+      ...payload.life,
+      saveSlots: nextSlots,
+    },
+  };
+}
+
 // =========================================================================
-// 1. REGISTER (Supabase RPC with salted localStorage fallback)
+// 1. REGISTER (Cloud Proxy -> Direct Supabase RPC -> localStorage fallback)
 // =========================================================================
 export async function registerPlayerAccount(
   usernameInput: string,
@@ -251,41 +386,50 @@ export async function registerPlayerAccount(
     return { ok: false, code: pCheck.code, message: formatAuthError(pCheck.code, lang) };
   }
 
-  const client = getSupabaseClient();
-  if (client && isSupabaseConfigured()) {
-    try {
-      const { data, error } = await client.rpc('register_player_account', {
-        p_username: uCheck.clean,
-        p_password: password,
-        p_initial_save: initialSave ?? {},
-      });
-      if (!error && data && typeof data === 'object') {
-        const res = data as Record<string, unknown>;
-        if (res.ok === true && typeof res.session_token === 'string') {
-          const account: AuthenticatedAccount = {
-            accountId: String(res.account_id),
-            username: String(res.username),
-            sessionToken: res.session_token,
-            isLive: true,
-            updatedAt: typeof res.updated_at === 'string' ? res.updated_at : new Date().toISOString(),
-          };
-          saveStoredAccountSession({
-            token: account.sessionToken,
-            username: account.username,
-            accountId: account.accountId,
-            isLive: true,
-          });
-          return { ok: true, account, savePayload: initialSave };
-        }
-        const code = (res.code as AccountAuthErrorCode) || 'NETWORK_ERROR';
-        return { ok: false, code, message: formatAuthError(code, lang) };
-      }
-    } catch {
-      // Fall through to local fallback if Supabase is unreachable
-    }
+  let cloudRes = await callCloudAccountRpc('register_player_account', {
+    p_username: uCheck.clean,
+    p_password: password,
+    p_initial_save: initialSave ?? {},
+  });
+
+  // If payload exceeded 1.5MB limit, retry automatically with checkpoints stripped
+  if (
+    cloudRes.reachable &&
+    cloudRes.data &&
+    cloudRes.data.ok !== true &&
+    cloudRes.data.code === 'PAYLOAD_TOO_LARGE' &&
+    initialSave
+  ) {
+    cloudRes = await callCloudAccountRpc('register_player_account', {
+      p_username: uCheck.clean,
+      p_password: password,
+      p_initial_save: stripCheckpointsFromPayload(initialSave),
+    });
   }
 
-  // Graceful local fallback (offline / blocked ISP / no Supabase keys)
+  if (cloudRes.reachable && cloudRes.data) {
+    const res = cloudRes.data;
+    if (res.ok === true && typeof res.session_token === 'string') {
+      const account: AuthenticatedAccount = {
+        accountId: String(res.account_id),
+        username: String(res.username),
+        sessionToken: res.session_token,
+        isLive: true,
+        updatedAt: typeof res.updated_at === 'string' ? res.updated_at : new Date().toISOString(),
+      };
+      saveStoredAccountSession({
+        token: account.sessionToken,
+        username: account.username,
+        accountId: account.accountId,
+        isLive: true,
+      });
+      return { ok: true, account, savePayload: initialSave };
+    }
+    const code = (res.code as AccountAuthErrorCode) || 'NETWORK_ERROR';
+    return { ok: false, code, message: formatAuthError(code, lang) };
+  }
+
+  // Graceful local fallback ONLY when truly offline / unconfigured
   const accounts = readLocalAccounts();
   const lower = uCheck.clean.toLowerCase();
   if (accounts.some((a) => a.usernameLower === lower)) {
@@ -324,7 +468,7 @@ export async function registerPlayerAccount(
 }
 
 // =========================================================================
-// 2. LOGIN (Supabase RPC with salted localStorage fallback)
+// 2. LOGIN (Cloud Proxy -> Direct Supabase RPC -> localStorage fallback)
 // =========================================================================
 export async function loginPlayerAccount(
   usernameInput: string,
@@ -343,50 +487,44 @@ export async function loginPlayerAccount(
   let cloudUnreachable = false;
   let cloudNotFound = false;
 
-  const client = getSupabaseClient();
-  if (client && isSupabaseConfigured()) {
-    try {
-      const { data, error } = await client.rpc('login_player_account', {
-        p_username: clean,
-        p_password: password,
+  const cloudRes = await callCloudAccountRpc('login_player_account', {
+    p_username: clean,
+    p_password: password,
+  });
+
+  if (cloudRes.reachable && cloudRes.data) {
+    const res = cloudRes.data;
+    if (res.ok === true && typeof res.session_token === 'string') {
+      const account: AuthenticatedAccount = {
+        accountId: String(res.account_id),
+        username: String(res.username),
+        sessionToken: res.session_token,
+        isLive: true,
+        updatedAt: typeof res.updated_at === 'string' ? res.updated_at : null,
+      };
+      saveStoredAccountSession({
+        token: account.sessionToken,
+        username: account.username,
+        accountId: account.accountId,
+        isLive: true,
       });
-      if (!error && data && typeof data === 'object') {
-        const res = data as Record<string, unknown>;
-        if (res.ok === true && typeof res.session_token === 'string') {
-          const account: AuthenticatedAccount = {
-            accountId: String(res.account_id),
-            username: String(res.username),
-            sessionToken: res.session_token,
-            isLive: true,
-            updatedAt: typeof res.updated_at === 'string' ? res.updated_at : null,
-          };
-          saveStoredAccountSession({
-            token: account.sessionToken,
-            username: account.username,
-            accountId: account.accountId,
-            isLive: true,
-          });
-          return {
-            ok: true,
-            account,
-            savePayload: isCloudSavePayload(res.save_payload) ? res.save_payload : null,
-          };
-        }
-        const code = (res.code as AccountAuthErrorCode) || 'INVALID_CREDENTIALS';
-        if (code === 'ACCOUNT_NOT_FOUND') {
-          cloudNotFound = true;
-        } else {
-          return { ok: false, code, message: formatAuthError(code, lang) };
-        }
-      } else {
-        cloudUnreachable = true;
-      }
-    } catch {
-      cloudUnreachable = true;
+      return {
+        ok: true,
+        account,
+        savePayload: isCloudSavePayload(res.save_payload) ? res.save_payload : null,
+      };
     }
+    const code = (res.code as AccountAuthErrorCode) || 'INVALID_CREDENTIALS';
+    if (code === 'ACCOUNT_NOT_FOUND') {
+      cloudNotFound = true;
+    } else {
+      return { ok: false, code, message: formatAuthError(code, lang) };
+    }
+  } else if (isSupabaseConfigured() || canTrySameOriginProxy()) {
+    cloudUnreachable = true;
   }
 
-  // Check local fallback accounts (covers offline mode or accounts created while cloud was blocked)
+  // Check local fallback accounts (covers offline mode or accounts created before cloud sync)
   const accounts = readLocalAccounts();
   const match = accounts.find((a) => a.usernameLower === clean.toLowerCase());
   if (!match) {
@@ -405,6 +543,20 @@ export async function loginPlayerAccount(
       code: 'INVALID_CREDENTIALS',
       message: formatAuthError('INVALID_CREDENTIALS', lang),
     };
+  }
+
+  // Auto-promote! If cloud WAS reachable (just didn't have this local account yet), upload it NOW
+  // so logging in on this device automatically makes the account accessible on all other devices!
+  if (cloudNotFound) {
+    const promoted = await promoteLocalAccountToCloud(
+      match.username,
+      password,
+      match.savePayload,
+      lang
+    );
+    if (promoted.ok && promoted.account) {
+      return promoted;
+    }
   }
 
   const token = `local_${match.id}_${randomHex(16)}`;
@@ -429,6 +581,127 @@ export async function loginPlayerAccount(
 }
 
 // =========================================================================
+// 2b. PROMOTE EXISTING LOCAL-ONLY ACCOUNT TO SUPABASE CLOUD
+// =========================================================================
+export async function promoteLocalAccountToCloud(
+  usernameInput: string,
+  password: string,
+  currentSave: AccountCloudSavePayload | null,
+  lang: Language
+): Promise<AuthActionResult> {
+  const uCheck = validateUsernameInput(usernameInput);
+  if (!uCheck.ok) {
+    return { ok: false, code: uCheck.code, message: formatAuthError(uCheck.code, lang) };
+  }
+  const pCheck = validatePasswordInput(password);
+  if (!pCheck.ok) {
+    return { ok: false, code: pCheck.code, message: formatAuthError(pCheck.code, lang) };
+  }
+
+  // Verify against local record if one exists on this device
+  const localAccounts = readLocalAccounts();
+  const localMatch = localAccounts.find((a) => a.usernameLower === uCheck.clean.toLowerCase());
+  if (localMatch) {
+    const computed = await hashSaltedPassword(localMatch.saltHex, password);
+    if (computed !== localMatch.passwordHashHex) {
+      return {
+        ok: false,
+        code: 'INVALID_CREDENTIALS',
+        message: formatAuthError('INVALID_CREDENTIALS', lang),
+      };
+    }
+  }
+
+  let regRes = await callCloudAccountRpc('register_player_account', {
+    p_username: uCheck.clean,
+    p_password: password,
+    p_initial_save: currentSave ?? {},
+  });
+
+  if (
+    regRes.reachable &&
+    regRes.data &&
+    regRes.data.ok !== true &&
+    regRes.data.code === 'PAYLOAD_TOO_LARGE' &&
+    currentSave
+  ) {
+    regRes = await callCloudAccountRpc('register_player_account', {
+      p_username: uCheck.clean,
+      p_password: password,
+      p_initial_save: stripCheckpointsFromPayload(currentSave),
+    });
+  }
+
+  if (!regRes.reachable || !regRes.data) {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      message: formatAuthError('NETWORK_ERROR', lang),
+    };
+  }
+
+  if (regRes.data.ok === true && typeof regRes.data.session_token === 'string') {
+    const account: AuthenticatedAccount = {
+      accountId: String(regRes.data.account_id),
+      username: String(regRes.data.username),
+      sessionToken: regRes.data.session_token,
+      isLive: true,
+      updatedAt:
+        typeof regRes.data.updated_at === 'string'
+          ? regRes.data.updated_at
+          : new Date().toISOString(),
+    };
+    saveStoredAccountSession({
+      token: account.sessionToken,
+      username: account.username,
+      accountId: account.accountId,
+      isLive: true,
+    });
+    return { ok: true, account, savePayload: currentSave };
+  }
+
+  // If this username already exists on cloud (e.g. registered on another device), link via cloud login
+  if (regRes.data.code === 'USERNAME_TAKEN') {
+    const loginRes = await callCloudAccountRpc('login_player_account', {
+      p_username: uCheck.clean,
+      p_password: password,
+    });
+    if (loginRes.reachable && loginRes.data) {
+      if (loginRes.data.ok === true && typeof loginRes.data.session_token === 'string') {
+        const account: AuthenticatedAccount = {
+          accountId: String(loginRes.data.account_id),
+          username: String(loginRes.data.username),
+          sessionToken: loginRes.data.session_token,
+          isLive: true,
+          updatedAt:
+            typeof loginRes.data.updated_at === 'string'
+              ? loginRes.data.updated_at
+              : new Date().toISOString(),
+        };
+        saveStoredAccountSession({
+          token: account.sessionToken,
+          username: account.username,
+          accountId: account.accountId,
+          isLive: true,
+        });
+        return {
+          ok: true,
+          account,
+          savePayload: isCloudSavePayload(loginRes.data.save_payload)
+            ? loginRes.data.save_payload
+            : null,
+        };
+      }
+      const code = (loginRes.data.code as AccountAuthErrorCode) || 'USERNAME_TAKEN';
+      return { ok: false, code, message: formatAuthError(code, lang) };
+    }
+  }
+
+  const code = (regRes.data.code as AccountAuthErrorCode) || 'NETWORK_ERROR';
+  return { ok: false, code, message: formatAuthError(code, lang) };
+}
+
+// =========================================================================
 // 3. RESTORE SESSION ON PAGE LOAD
 // =========================================================================
 export async function restorePlayerAccountSession(): Promise<AuthActionResult> {
@@ -436,46 +709,40 @@ export async function restorePlayerAccountSession(): Promise<AuthActionResult> {
   if (!stored) return { ok: false, code: 'INVALID_SESSION' };
 
   if (stored.isLive) {
-    const client = getSupabaseClient();
-    if (client && isSupabaseConfigured()) {
-      try {
-        const { data, error } = await client.rpc('get_player_account_session', {
-          p_session_token: stored.token,
-        });
-        if (!error && data && typeof data === 'object') {
-          const res = data as Record<string, unknown>;
-          if (res.ok === true && typeof res.username === 'string') {
-            return {
-              ok: true,
-              account: {
-                accountId: String(res.account_id),
-                username: res.username,
-                sessionToken: stored.token,
-                isLive: true,
-                updatedAt: typeof res.updated_at === 'string' ? res.updated_at : null,
-              },
-              savePayload: isCloudSavePayload(res.save_payload) ? res.save_payload : null,
-            };
-          }
-          // Server explicitly rejected expired/revoked token
-          saveStoredAccountSession(null);
-          return { ok: false, code: 'INVALID_SESSION' };
-        }
-      } catch {
-        // Offline while holding a live token — keep identity gracefully in local mode
+    const cloudRes = await callCloudAccountRpc('get_player_account_session', {
+      p_session_token: stored.token,
+    });
+    if (cloudRes.reachable && cloudRes.data) {
+      const res = cloudRes.data;
+      if (res.ok === true && typeof res.username === 'string') {
         return {
           ok: true,
           account: {
-            accountId: stored.accountId,
-            username: stored.username,
+            accountId: String(res.account_id),
+            username: res.username,
             sessionToken: stored.token,
-            isLive: false,
-            updatedAt: null,
+            isLive: true,
+            updatedAt: typeof res.updated_at === 'string' ? res.updated_at : null,
           },
-          savePayload: null,
+          savePayload: isCloudSavePayload(res.save_payload) ? res.save_payload : null,
         };
       }
+      // Server explicitly rejected expired/revoked token
+      saveStoredAccountSession(null);
+      return { ok: false, code: 'INVALID_SESSION' };
     }
+    // Temporarily offline while holding a valid live token — keep identity gracefully
+    return {
+      ok: true,
+      account: {
+        accountId: stored.accountId,
+        username: stored.username,
+        sessionToken: stored.token,
+        isLive: true,
+        updatedAt: null,
+      },
+      savePayload: null,
+    };
   }
 
   // Local fallback session restore
@@ -508,32 +775,40 @@ export async function syncPlayerAccountSave(
   payload: AccountCloudSavePayload
 ): Promise<{ ok: boolean; updatedAt?: string; isLive: boolean }> {
   if (account.isLive) {
-    const client = getSupabaseClient();
-    if (client && isSupabaseConfigured()) {
-      try {
-        const { data, error } = await client.rpc('sync_player_account_save', {
-          p_session_token: account.sessionToken,
-          p_save_payload: payload,
-        });
-        if (!error && data && typeof data === 'object') {
-          const res = data as Record<string, unknown>;
-          if (res.ok === true) {
-            return {
-              ok: true,
-              updatedAt: typeof res.updated_at === 'string' ? res.updated_at : new Date().toISOString(),
-              isLive: true,
-            };
-          }
-        }
-      } catch {
-        // fall back to local mirror below
-      }
+    let cloudRes = await callCloudAccountRpc('sync_player_account_save', {
+      p_session_token: account.sessionToken,
+      p_save_payload: payload,
+    });
+
+    if (
+      cloudRes.reachable &&
+      cloudRes.data &&
+      cloudRes.data.ok !== true &&
+      cloudRes.data.code === 'PAYLOAD_TOO_LARGE'
+    ) {
+      cloudRes = await callCloudAccountRpc('sync_player_account_save', {
+        p_session_token: account.sessionToken,
+        p_save_payload: stripCheckpointsFromPayload(payload),
+      });
+    }
+
+    if (cloudRes.reachable && cloudRes.data && cloudRes.data.ok === true) {
+      return {
+        ok: true,
+        updatedAt:
+          typeof cloudRes.data.updated_at === 'string'
+            ? cloudRes.data.updated_at
+            : new Date().toISOString(),
+        isLive: true,
+      };
     }
   }
 
   const accounts = readLocalAccounts();
   const now = new Date().toISOString();
-  const idx = accounts.findIndex((a) => a.id === account.accountId);
+  const idx = accounts.findIndex(
+    (a) => a.id === account.accountId || a.usernameLower === account.username.toLowerCase()
+  );
   if (idx >= 0) {
     accounts[idx] = { ...accounts[idx], savePayload: payload, updatedAt: now };
     writeLocalAccounts(accounts);
@@ -550,13 +825,6 @@ export async function logoutPlayerAccount(account: AuthenticatedAccount | null):
   saveStoredAccountSession(null);
 
   if (token && account?.isLive) {
-    const client = getSupabaseClient();
-    if (client && isSupabaseConfigured()) {
-      try {
-        await client.rpc('logout_player_account', { p_session_token: token });
-      } catch {
-        // Ignore network errors on sign-out
-      }
-    }
+    await callCloudAccountRpc('logout_player_account', { p_session_token: token });
   }
 }

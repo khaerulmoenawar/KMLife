@@ -25,6 +25,7 @@ import {
 import { MAIN_KEEPSAKES } from '@/data/keepsakes';
 import { STAT_META, UI } from '@/i18n/uiStrings';
 import { soundEngine } from '@/engine/audio';
+import { scrollAppToTop } from '@/lib/scroll';
 import { StatsHud } from './StatsHud';
 import { MaskedProse } from './MaskedProse';
 import { ChoiceCard } from './ChoiceCard';
@@ -130,12 +131,12 @@ export function StoryStage({
     setForceReveal(Boolean(prefersReduced));
     setHoveredHints([]);
     setRollingChoice(null);
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    scrollAppToTop();
   }, [nodeRenderKey, prefersReduced]);
 
   useEffect(() => {
     if (activeRun?.pendingOutcome) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      scrollAppToTop();
     }
   }, [activeRun?.pendingOutcome]);
 

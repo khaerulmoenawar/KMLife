@@ -30,6 +30,8 @@ import { LifeRecapView } from './LifeRecapView';
 import { FloatingDeltas } from './FloatingDeltas';
 import { MiniGameRouter } from '@/components/minigames/MiniGameRouter';
 
+import { scrollAppToTop } from '@/lib/scroll';
+
 interface Props {
   lang: Language;
   onRequestNewLife: () => void;
@@ -56,6 +58,10 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
     const t = window.setTimeout(clearToast, 3200);
     return () => window.clearTimeout(t);
   }, [toast, clearToast]);
+
+  useEffect(() => {
+    scrollAppToTop();
+  }, [activeTab, showRecap]);
 
   if (!life) return null;
 
@@ -160,7 +166,7 @@ export function LifeShell({ lang, onRequestNewLife }: Props) {
 
       {/* Fixed Bottom Action Dock + 5-Tab Bar (Zero keyboard shortcut cheat-sheet text!) */}
       {!showRecap && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E8E4DC] bg-[#FAF8F5]/95 backdrop-blur-md">
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E8E4DC] bg-[#FAF8F5]/98 shadow-[0_-6px_20px_-10px_rgba(24,24,27,0.08)]">
           <div className="mx-auto max-w-2xl px-4 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))]">
             {/* Primary Year Action Row */}
             <div className="mb-2.5 flex items-center gap-2">

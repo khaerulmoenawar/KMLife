@@ -134,7 +134,7 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-[#18181B]/45 p-4"
       role="dialog"
       aria-modal="true"
       onClick={() => setModal(null)}

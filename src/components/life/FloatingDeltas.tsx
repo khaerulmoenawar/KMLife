@@ -34,7 +34,7 @@ export function FloatingDeltas({ lang: _lang }: Props) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -18, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#E8E4DC] bg-white/95 px-3 py-2 shadow-lg backdrop-blur-md"
+            className="flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#E8E4DC] bg-white px-3 py-2 shadow-lg"
           >
             {deltas.map((item) => {
               const cls =

@@ -41,6 +41,7 @@ export function AccountModal() {
   const clearError = useAccountStore((s) => s.clearError);
   const register = useAccountStore((s) => s.register);
   const login = useAccountStore((s) => s.login);
+  const promoteToCloud = useAccountStore((s) => s.promoteToCloud);
   const syncNow = useAccountStore((s) => s.syncNow);
   const signOut = useAccountStore((s) => s.signOut);
 
@@ -52,12 +53,14 @@ export function AccountModal() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [promotePassword, setPromotePassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!modalOpen) return;
     setLocalError(null);
+    setPromotePassword('');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -144,9 +147,27 @@ export function AccountModal() {
     }
   };
 
+  const handlePromoteToCloud = async (e: FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    const pRes = validatePasswordInput(promotePassword);
+    if (!pRes.ok) {
+      setLocalError(
+        lang === 'id'
+          ? 'Masukkan password akunmu (minimal 6 karakter).'
+          : 'Enter your account password (at least 6 characters).'
+      );
+      return;
+    }
+    const ok = await promoteToCloud(promotePassword, lang);
+    if (ok) {
+      setPromotePassword('');
+    }
+  };
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#18181B]/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="account-modal-title"
@@ -199,17 +220,31 @@ export function AccountModal() {
         {/* LOGGED-IN ACCOUNT VIEW */}
         {account ? (
           <div className="space-y-4">
-            <div className="rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5]/70 p-4 space-y-3">
+            <div
+              className={`rounded-2xl border-[1.5px] p-4 space-y-3 ${
+                account.isLive
+                  ? 'border-[#A7F3D0] bg-[#ECFDF5]/70'
+                  : 'border-[#FDE68A] bg-[#FFFBEB]'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#10B981] text-white font-display text-base font-extrabold">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white font-display text-base font-extrabold ${
+                      account.isLive ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                    }`}
+                  >
                     {account.username.slice(0, 1).toUpperCase()}
                   </div>
                   <div className="min-w-0">
                     <p className="truncate font-display text-base font-extrabold text-[#18181B]">
                       @{account.username}
                     </p>
-                    <p className="flex items-center gap-1 font-mono text-[10px] font-bold text-[#047857]">
+                    <p
+                      className={`flex items-center gap-1 font-mono text-[10px] font-bold ${
+                        account.isLive ? 'text-[#047857]' : 'text-[#B45309]'
+                      }`}
+                    >
                       {syncStatus === 'syncing' ? (
                         <>
                           <RefreshCw className="h-3 w-3 animate-spin" />
@@ -218,24 +253,38 @@ export function AccountModal() {
                       ) : account.isLive ? (
                         <>
                           <Cloud className="h-3 w-3" />
-                          {lang === 'id' ? 'Cloud Synced · Supabase' : 'Cloud Synced · Supabase'}
+                          {lang === 'id'
+                            ? 'Cloud Synced · Bisa login di semua device'
+                            : 'Cloud Synced · Works on all devices'}
                         </>
                       ) : (
                         <>
                           <CloudOff className="h-3 w-3" />
-                          {lang === 'id' ? 'Tersimpan Lokal (Offline)' : 'Saved Locally (Offline)'}
+                          {lang === 'id'
+                            ? 'Tersimpan Lokal (Belum ada di Cloud)'
+                            : 'Local Only (Not in Cloud yet)'}
                         </>
                       )}
                     </p>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full bg-white border border-[#A7F3D0] px-2.5 py-1 font-mono text-[10px] font-extrabold text-[#047857]">
-                  {account.isLive ? 'VERIFIED' : 'LOCAL'}
+                <span
+                  className={`shrink-0 rounded-full bg-white border px-2.5 py-1 font-mono text-[10px] font-extrabold ${
+                    account.isLive
+                      ? 'border-[#A7F3D0] text-[#047857]'
+                      : 'border-[#FDE68A] text-[#B45309]'
+                  }`}
+                >
+                  {account.isLive ? 'CLOUD' : 'LOKAL'}
                 </span>
               </div>
 
               {lastSyncedAt && (
-                <p className="font-mono text-[10px] text-[#065F46]/80 tabular-nums">
+                <p
+                  className={`font-mono text-[10px] tabular-nums ${
+                    account.isLive ? 'text-[#065F46]/80' : 'text-[#92400E]/80'
+                  }`}
+                >
                   {lang === 'id' ? 'Sinkronisasi terakhir: ' : 'Last synced: '}
                   {new Date(lastSyncedAt).toLocaleTimeString(lang === 'id' ? 'id-ID' : 'en-US', {
                     hour: '2-digit',
@@ -244,6 +293,74 @@ export function AccountModal() {
                 </p>
               )}
             </div>
+
+            {/* 1-Click Cloud Promotion Form when an older account was created locally/offline */}
+            {!account.isLive && (
+              <form
+                onSubmit={handlePromoteToCloud}
+                className="rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF]/75 p-4 space-y-3"
+                noValidate
+              >
+                <div className="space-y-1">
+                  <p className="font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#1D4ED8]">
+                    {lang === 'id' ? 'AKTIFKAN AKSES LINTAS DEVICE' : 'ENABLE CROSS-DEVICE ACCESS'}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[#1E3A8A]">
+                    {lang === 'id'
+                      ? `Akun @${account.username} masih tersimpan lokal di perangkat ini saja. Masukkan password akunmu sekali untuk mengunggahnya ke Cloud agar bisa diakses dari HP & laptop lain.`
+                      : `@${account.username} is currently saved locally on this device only. Enter your password once to upload it to Cloud so you can log in on any device.`}
+                  </p>
+                </div>
+
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#71717A]" />
+                  <input
+                    id="auth-promote-password-input"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder={lang === 'id' ? 'Password akunmu' : 'Your account password'}
+                    value={promotePassword}
+                    onChange={(e) => {
+                      setPromotePassword(e.target.value);
+                      if (localError) setLocalError(null);
+                      if (errorMessage) clearError();
+                    }}
+                    className="min-h-[46px] w-full rounded-xl border-[1.5px] border-[#BFDBFE] bg-white py-2.5 pr-11 pl-10 text-sm font-semibold text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#3B82F6] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-1 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[#71717A] hover:text-[#18181B]"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+
+                {displayedError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-xs font-bold text-[#BE123C]">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{displayedError}</span>
+                  </div>
+                )}
+
+                <button
+                  id="btn-promote-to-cloud"
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#3B82F6] px-4 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#2563EB] disabled:opacity-50"
+                >
+                  <Cloud className="h-4 w-4" />
+                  {isSubmitting
+                    ? lang === 'id'
+                      ? 'Mengunggah ke Cloud…'
+                      : 'Uploading to Cloud…'
+                    : lang === 'id'
+                    ? 'Unggah & Aktifkan Cloud Sync'
+                    : 'Upload & Enable Cloud Sync'}
+                </button>
+              </form>
+            )}
 
             {/* Synced Progress Summary */}
             <div className="grid grid-cols-3 gap-2 text-center">
@@ -277,16 +394,18 @@ export function AccountModal() {
             </div>
 
             <div className="flex flex-col gap-2 pt-1">
-              <button
-                id="btn-account-sync-now"
-                type="button"
-                disabled={syncStatus === 'syncing'}
-                onClick={() => void syncNow()}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3 text-xs font-extrabold text-white transition hover:bg-[#27272A] disabled:opacity-50"
-              >
-                <RefreshCw className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                {lang === 'id' ? 'Sinkronkan Cloud Sekarang' : 'Sync Cloud Save Now'}
-              </button>
+              {account.isLive && (
+                <button
+                  id="btn-account-sync-now"
+                  type="button"
+                  disabled={syncStatus === 'syncing'}
+                  onClick={() => void syncNow(true)}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#18181B] px-4 py-3 text-xs font-extrabold text-white transition hover:bg-[#27272A] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                  {lang === 'id' ? 'Sinkronkan Cloud Sekarang' : 'Sync Cloud Save Now'}
+                </button>
+              )}
 
               <button
                 id="btn-account-signout"

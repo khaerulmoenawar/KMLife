@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
 import {
   Award,
   BookOpen,
@@ -71,8 +70,7 @@ export function LifeHomeTab({ life, lang }: Props) {
   return (
     <div className="space-y-4">
       {/* Stage-Adaptive Identity Card */}
-      <motion.section
-        layout
+      <section
         className={`relative overflow-hidden rounded-3xl border-[1.5px] p-4 sm:p-5 shadow-xs ${cardAccent}`}
       >
         <div className="flex items-center justify-between gap-2 border-b border-[#F4F1EA] pb-2.5">
@@ -226,7 +224,7 @@ export function LifeHomeTab({ life, lang }: Props) {
             ))}
           </div>
         )}
-      </motion.section>
+      </section>
 
       {/* Shortcut Toolbar (6 Crisp Tiles: Mirror, Stamps, Dynasty, News, Move, Slots) */}
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">

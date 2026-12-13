@@ -21,7 +21,7 @@ function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise
     return fetch(input, init);
   }
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 6500);
+  const timer = globalThis.setTimeout(() => controller.abort(), 10000);
   const existingSignal = init?.signal;
   if (existingSignal) {
     if (existingSignal.aborted) {

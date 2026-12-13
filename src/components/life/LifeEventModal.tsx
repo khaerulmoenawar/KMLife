@@ -54,7 +54,7 @@ export function LifeEventModal({ life, lang }: Props) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-[#18181B]/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[65] flex items-center justify-center bg-[#18181B]/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={event.title[lang]}

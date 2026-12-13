@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import { Language } from '@/types/story';
-import { ArchivedLifeSummary, LifeSaveSlot } from '@/life/types';
+import { ArchivedLifeSummary, LifeSaveSlot, LifeState } from '@/life/types';
 import {
   AccountAuthErrorCode,
   AccountCloudSavePayload,
   AuthenticatedAccount,
   loginPlayerAccount,
   logoutPlayerAccount,
+  promoteLocalAccountToCloud,
   registerPlayerAccount,
   restorePlayerAccountSession,
   syncPlayerAccountSave,
@@ -27,6 +28,27 @@ function safePlaySound(fn: () => void): void {
 }
 
 /**
+ * Keeps each synced save slot fast and well below the 1.5 MB cloud payload cap by capping
+ * nested rewind checkpoints & long logs while preserving 100% of current stats, assets, career, and family.
+ */
+function compactLifeForCloud(life: LifeState): LifeState {
+  const base: LifeState = {
+    ...life,
+    diary: Array.isArray(life.diary) ? life.diary.slice(0, 120) : [],
+    ledger: Array.isArray(life.ledger) ? life.ledger.slice(0, 100) : [],
+    checkpoints: Array.isArray(life.checkpoints) ? life.checkpoints.slice(0, 6) : [],
+  };
+  try {
+    if (JSON.stringify(base).length > 320_000) {
+      return { ...base, checkpoints: [] };
+    }
+  } catch {
+    return { ...base, checkpoints: [] };
+  }
+  return base;
+}
+
+/**
  * Snapshots all 3 Life Save Slots, stamps, dynasty/archived lives, and Story archive
  * into a single portable payload for zero-loss Guest->Account linking and cross-device cloud sync.
  */
@@ -39,16 +61,27 @@ export function buildAccountCloudSavePayload(): AccountCloudSavePayload {
       ? lifeStore.activeSlotId
       : 1;
 
-  // Ensure the active life is mirrored into its slot safely
-  const mergedSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {
+  // Ensure the active life is mirrored into its slot safely and compacted for cloud sync
+  const rawSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {
     ...(lifeStore.saveSlots && typeof lifeStore.saveSlots === 'object' ? lifeStore.saveSlots : {}),
   };
   if (lifeStore.life) {
-    mergedSlots[activeSlotId] = {
+    rawSlots[activeSlotId] = {
       slotId: activeSlotId,
       savedAt: new Date().toISOString(),
       life: lifeStore.life,
     };
+  }
+
+  const mergedSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>> = {};
+  for (const slotId of [1, 2, 3] as const) {
+    const entry = rawSlots[slotId];
+    if (entry && entry.life) {
+      mergedSlots[slotId] = {
+        ...entry,
+        life: compactLifeForCloud(entry.life),
+      };
+    }
   }
 
   return {
@@ -57,7 +90,7 @@ export function buildAccountCloudSavePayload(): AccountCloudSavePayload {
     life: {
       activeSlotId,
       saveSlots: mergedSlots,
-      archivedLives: Array.isArray(lifeStore.archivedLives) ? lifeStore.archivedLives : [],
+      archivedLives: Array.isArray(lifeStore.archivedLives) ? lifeStore.archivedLives.slice(0, 40) : [],
       allUnlockedStamps: Array.isArray(lifeStore.allUnlockedStamps) ? lifeStore.allUnlockedStamps : [],
       totalLivesStarted: typeof lifeStore.totalLivesStarted === 'number' ? lifeStore.totalLivesStarted : 0,
     },
@@ -220,7 +253,8 @@ interface AccountStoreState {
   restoreSession: () => Promise<void>;
   register: (username: string, password: string, lang: Language) => Promise<boolean>;
   login: (username: string, password: string, lang: Language) => Promise<boolean>;
-  syncNow: () => Promise<boolean>;
+  promoteToCloud: (password: string, lang: Language) => Promise<boolean>;
+  syncNow: (showFeedback?: boolean) => Promise<boolean>;
   signOut: (lang: Language) => Promise<void>;
 }
 
@@ -314,12 +348,12 @@ export const useAccountStore = create<AccountStoreState>((set, get) => ({
         .getState()
         .pushToast(
           res.account.isLive
-            ? `Akun @${res.account.username} aktif! Progresmu otomatis tersinkronisasi ke cloud.`
-            : `Akun @${res.account.username} aktif (tersimpan lokal di perangkat ini).`,
+            ? `Akun @${res.account.username} tersimpan di Cloud! Sekarang bisa login di HP maupun laptop lain.`
+            : `Offline: akun @${res.account.username} baru tersimpan lokal di perangkat ini. Buka menu akun saat online untuk unggah ke Cloud.`,
           res.account.isLive
-            ? `Account @${res.account.username} created! Your progress is now cloud-synced.`
-            : `Account @${res.account.username} created (saved locally on this device).`,
-          'success'
+            ? `Account @${res.account.username} is Cloud Synced! You can now log in on any device.`
+            : `Offline: @${res.account.username} was saved locally only. Open the Account menu while online to upload it to Cloud.`,
+          res.account.isLive ? 'success' : 'warn'
         );
       return true;
     } catch {
@@ -373,9 +407,13 @@ export const useAccountStore = create<AccountStoreState>((set, get) => ({
       useLifeStore
         .getState()
         .pushToast(
-          `Selamat datang kembali, @${res.account.username}!`,
-          `Welcome back, @${res.account.username}!`,
-          'success'
+          res.account.isLive
+            ? `Selamat datang kembali, @${res.account.username}! Progres Cloud tersinkronisasi.`
+            : `Masuk secara lokal sebagai @${res.account.username}. Buka menu akun untuk sinkron ke Cloud.`,
+          res.account.isLive
+            ? `Welcome back, @${res.account.username}! Cloud progress synced.`
+            : `Signed in locally as @${res.account.username}. Open Account menu to enable Cloud Sync.`,
+          res.account.isLive ? 'success' : 'warn'
         );
       return true;
     } catch {
@@ -391,7 +429,66 @@ export const useAccountStore = create<AccountStoreState>((set, get) => ({
     }
   },
 
-  syncNow: async () => {
+  promoteToCloud: async (password, lang) => {
+    const acc = get().account;
+    if (!acc) return false;
+    set({ isSubmitting: true, errorCode: null, errorMessage: null });
+    try {
+      const localSnapshot = buildAccountCloudSavePayload();
+      const res = await promoteLocalAccountToCloud(acc.username, password, localSnapshot, lang);
+
+      if (!res.ok || !res.account) {
+        set({
+          isSubmitting: false,
+          errorCode: res.code ?? 'NETWORK_ERROR',
+          errorMessage:
+            res.message ??
+            (lang === 'id'
+              ? 'Belum bisa terhubung ke Cloud. Periksa koneksi lalu coba lagi.'
+              : 'Could not reach Cloud right now. Check your connection and try again.'),
+        });
+        return false;
+      }
+
+      safePlaySound(() => soundEngine.playMemoryUnlock());
+      if (res.savePayload && res.savePayload !== localSnapshot) {
+        const { hadExtraLocalData } = mergeCloudPayloadIntoLocalStores(res.savePayload);
+        if (hadExtraLocalData) {
+          void syncPlayerAccountSave(res.account, buildAccountCloudSavePayload());
+        }
+      }
+
+      set({
+        account: res.account,
+        isSubmitting: false,
+        errorCode: null,
+        errorMessage: null,
+        syncStatus: 'synced',
+        lastSyncedAt: res.account.updatedAt ?? new Date().toISOString(),
+      });
+      attachAutoCloudSync();
+      useLifeStore
+        .getState()
+        .pushToast(
+          `Berhasil! Akun @${res.account.username} sekarang aktif di Cloud dan bisa login di semua device.`,
+          `Success! @${res.account.username} is now Cloud Synced and accessible on all devices.`,
+          'success'
+        );
+      return true;
+    } catch {
+      set({
+        isSubmitting: false,
+        errorCode: 'NETWORK_ERROR',
+        errorMessage:
+          lang === 'id'
+            ? 'Gagal mengunggah ke Cloud. Coba lagi sebentar ya.'
+            : 'Failed to upload to Cloud. Please try again.',
+      });
+      return false;
+    }
+  },
+
+  syncNow: async (showFeedback = false) => {
     const acc = get().account;
     if (!acc) return false;
     set({ syncStatus: 'syncing' });
@@ -399,10 +496,23 @@ export const useAccountStore = create<AccountStoreState>((set, get) => ({
       const payload = buildAccountCloudSavePayload();
       const res = await syncPlayerAccountSave(acc, payload);
       set({
-        syncStatus: res.ok ? (res.isLive ? 'synced' : 'local') : 'local',
+        syncStatus: res.ok && res.isLive ? 'synced' : 'local',
         lastSyncedAt: res.updatedAt ?? get().lastSyncedAt,
       });
-      return res.ok;
+      if (showFeedback) {
+        useLifeStore
+          .getState()
+          .pushToast(
+            res.ok && res.isLive
+              ? 'Progres berhasil disinkronkan ke Cloud!'
+              : 'Belum tersambung ke Cloud — progres tetap aman di perangkat ini.',
+            res.ok && res.isLive
+              ? 'Progress synced to Cloud!'
+              : 'Cloud unreachable — progress remains saved on this device.',
+            res.ok && res.isLive ? 'success' : 'warn'
+          );
+      }
+      return res.ok && res.isLive;
     } catch {
       set({ syncStatus: 'local' });
       return false;

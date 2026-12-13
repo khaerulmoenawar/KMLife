@@ -24,6 +24,11 @@ import { CompareLifeModal } from '@/components/life/CompareLifeModal';
 import { AccountModal } from '@/components/AccountModal';
 import { useLifeStore } from '@/life/useLifeStore';
 import { useAccountStore } from '@/store/useAccountStore';
+import {
+  APP_SCROLL_CONTAINER_ID,
+  installIosPullToRefreshGuard,
+  scrollAppToTop,
+} from '@/lib/scroll';
 
 export function App() {
   const view = useGameStore((s) => s.view);
@@ -46,6 +51,10 @@ export function App() {
     void hydrateFromCloud();
     void restoreAccountSession();
   }, [hydrateFromCloud, restoreAccountSession]);
+
+  useEffect(() => {
+    return installIosPullToRefreshGuard();
+  }, []);
 
   useEffect(() => {
     const checkUrlLinks = () => {
@@ -79,7 +88,7 @@ export function App() {
   }, [lang]);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    scrollAppToTop();
     setUrgentPulse(false);
     if (view === 'home' || view === 'creator' || view === 'life_setup' || view === 'life_play') {
       setAtmosphere('amber');
@@ -125,62 +134,64 @@ export function App() {
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
-        <div className="relative flex min-h-dvh flex-col text-[#18181B]">
-          <AmbientBackdrop atmosphere={atmosphere} urgentPulse={urgentPulse} />
-          <TopNav />
+        <AmbientBackdrop atmosphere={atmosphere} urgentPulse={urgentPulse} />
+        <div id={APP_SCROLL_CONTAINER_ID} className="relative z-10 text-[#18181B]">
+          <div className="relative flex min-h-dvh flex-col">
+            <TopNav />
 
-          {view === 'home' && <HomeLanding />}
-          {view === 'life_setup' && (
-            <LifeSetupWizard
-              lang={lang}
-              onBack={() => setView('home')}
-              onStart={(cfg) => {
-                startNewLife(cfg);
-                setView('life_play');
-              }}
-            />
-          )}
-          {view === 'life_play' && (
-            <LifeShell
-              lang={lang}
-              onRequestNewLife={() => setView('life_setup')}
-            />
-          )}
-          {view === 'creator' && <CharacterCreator />}
-          {view === 'play' && (
-            <StoryStage
-              onAtmosphereChange={handleAtmosphereChange}
-              onUrgencyChange={handleUrgencyChange}
-            />
-          )}
-          {view === 'ending' && <EndingChronicle />}
-          {view === 'studio' && <ScenarioStudio />}
+            {view === 'home' && <HomeLanding />}
+            {view === 'life_setup' && (
+              <LifeSetupWizard
+                lang={lang}
+                onBack={() => setView('home')}
+                onStart={(cfg) => {
+                  startNewLife(cfg);
+                  setView('life_play');
+                }}
+              />
+            )}
+            {view === 'life_play' && (
+              <LifeShell
+                lang={lang}
+                onRequestNewLife={() => setView('life_setup')}
+              />
+            )}
+            {view === 'creator' && <CharacterCreator />}
+            {view === 'play' && (
+              <StoryStage
+                onAtmosphereChange={handleAtmosphereChange}
+                onUrgencyChange={handleUrgencyChange}
+              />
+            )}
+            {view === 'ending' && <EndingChronicle />}
+            {view === 'studio' && <ScenarioStudio />}
 
-          <SlideOverDrawers />
-          <QuestModal />
-          <AccountModal />
-
-          {sharedFriendLife && (
-            <CompareLifeModal
-              friendLife={sharedFriendLife}
-              lang={lang}
-              onClose={() => setSharedFriendLife(null)}
-              onStartNewLife={() => setView('life_setup')}
-            />
-          )}
-
-          {/* Clean uncluttered bottom stage (zero keyboard shortcut hints) */}
-          {view !== 'play' && view !== 'life_play' && (
-            <footer className="relative z-10 border-t border-[#E8E4DC] bg-[#FAF8F5]/70 py-5 text-center">
-              <p className="font-mono text-[11px] font-medium tracking-[0.12em] text-[#71717A] uppercase">
-                ItsLife by KM ·{' '}
-                {lang === 'id'
-                  ? 'Hidup cuma sekali, kecuali di sini.'
-                  : 'You only live once, except right here.'}
-              </p>
-            </footer>
-          )}
+            {/* Clean uncluttered bottom stage (zero keyboard shortcut hints) */}
+            {view !== 'play' && view !== 'life_play' && (
+              <footer className="relative z-10 border-t border-[#E8E4DC] bg-[#FAF8F5]/80 py-5 text-center">
+                <p className="font-mono text-[11px] font-medium tracking-[0.12em] text-[#71717A] uppercase">
+                  ItsLife by KM ·{' '}
+                  {lang === 'id'
+                    ? 'Hidup cuma sekali, kecuali di sini.'
+                    : 'You only live once, except right here.'}
+                </p>
+              </footer>
+            )}
+          </div>
         </div>
+
+        <SlideOverDrawers />
+        <QuestModal />
+        <AccountModal />
+
+        {sharedFriendLife && (
+          <CompareLifeModal
+            friendLife={sharedFriendLife}
+            lang={lang}
+            onClose={() => setSharedFriendLife(null)}
+            onStartNewLife={() => setView('life_setup')}
+          />
+        )}
       </MotionConfig>
     </ErrorBoundary>
   );

@@ -118,4 +118,67 @@ describe('ItsLife Username & Password Auth', () => {
     expect(goodLogin.account?.username).toBe('Khaerul_KM');
     expect(goodLogin.savePayload?.life.allUnlockedStamps).toContain('miliarder');
   });
+
+  it('routes auth via same-origin /api/account proxy on Vercel and supports local-to-cloud promotion', async () => {
+    // 1. Register while offline (no location/fetch proxy) -> saved locally (isLive: false)
+    const offlineReg = await registerPlayerAccount('local_hero', 'secret123', null, 'id');
+    expect(offlineReg.ok).toBe(true);
+    expect(offlineReg.account?.isLive).toBe(false);
+
+    // 2. Simulate coming online on https://itslife.vercel.app with working /api/account proxy
+    Object.defineProperty(globalThis.window, 'location', {
+      value: {
+        protocol: 'https:',
+        hostname: 'itslife.vercel.app',
+        origin: 'https://itslife.vercel.app',
+      },
+      writable: true,
+      configurable: true,
+    });
+
+    const mockFetch = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe('/api/account');
+      const parsed = JSON.parse(String(init?.body || '{}')) as { rpc: string; params: Record<string, unknown> };
+      if (parsed.rpc === 'register_player_account') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            rpcData: {
+              ok: true,
+              account_id: 'cloud-uuid-1',
+              username: parsed.params.p_username,
+              session_token: 'tok_'.padEnd(64, 'a'),
+              updated_at: '2026-12-13T17:00:00Z',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (parsed.rpc === 'login_player_account') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            rpcData: {
+              ok: false,
+              code: 'ACCOUNT_NOT_FOUND',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 400 });
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      // Logging in on device 1 when cloud is reachable auto-promotes local_hero to cloud!
+      const autoPromoted = await loginPlayerAccount('local_hero', 'secret123', 'id');
+      expect(autoPromoted.ok).toBe(true);
+      expect(autoPromoted.account?.isLive).toBe(true);
+      expect(autoPromoted.account?.accountId).toBe('cloud-uuid-1');
+      expect(mockFetch).toHaveBeenCalledWith('/api/account', expect.anything());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
