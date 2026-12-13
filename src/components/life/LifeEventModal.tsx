@@ -193,46 +193,65 @@ export function LifeEventModal({ life, lang }: Props) {
           </div>
         ) : (
           <div className="mt-5 space-y-2.5">
-            {event.choices.map((ch) => {
-              const skillLocked =
-                ch.requiredSkill && life.skills[ch.requiredSkill.skill].level < ch.requiredSkill.level;
-              const cashLocked = ch.costCash && life.cash < ch.costCash;
-              const disabled = Boolean(skillLocked || cashLocked || submitting);
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => void handleClickChoice(ch)}
-                  className="w-full rounded-2xl border-[1.5px] border-[#E8E4DC] bg-[#FAF8F5] p-3.5 text-left transition hover:border-[#18181B] hover:bg-white disabled:opacity-45"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-bold text-[#18181B]">{ch.label[lang]}</p>
-                    {disabled && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#71717A]" />}
-                  </div>
-                  {ch.subtext && (
-                    <p className="mt-0.5 text-xs text-[#71717A]">{ch.subtext[lang]}</p>
-                  )}
-                  {life.explainImportant && (ch.previewBadges?.length || cashLocked) && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {ch.previewBadges?.map((b) => (
-                        <span
-                          key={b}
-                          className="rounded-md border border-[#E8E4DC] bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#52525B]"
-                        >
-                          {b}
-                        </span>
-                      ))}
-                      {cashLocked && ch.costCash && (
-                        <span className="rounded-md bg-[#FFE4E6] px-2 py-0.5 font-mono text-[10px] font-bold text-[#BE123C]">
-                          {lang === 'id' ? `Butuh ${formatIdr(ch.costCash)}` : `Needs ${formatIdr(ch.costCash)}`}
-                        </span>
-                      )}
+            {event.choices
+              .filter((ch) => {
+                if (ch.requiredTrait && !life.traits.includes(ch.requiredTrait)) return false;
+                if (ch.requiredOrigin && life.originId !== ch.requiredOrigin) return false;
+                return true;
+              })
+              .map((ch) => {
+                const isGolden = Boolean(ch.requiredTrait || ch.requiredOrigin);
+                const skillLocked =
+                  ch.requiredSkill && life.skills[ch.requiredSkill.skill].level < ch.requiredSkill.level;
+                const cashLocked = Boolean(ch.costCash && ch.costCash > 0 && life.cash < ch.costCash);
+                const disabled = Boolean(skillLocked || cashLocked || submitting);
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void handleClickChoice(ch)}
+                    className={`min-h-[48px] w-full rounded-2xl border-[1.5px] p-3.5 text-left transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isGolden
+                        ? 'border-[#F59E0B] bg-[#FFFBEB]/90 hover:bg-[#FEF3C7]/70'
+                        : 'border-[#E8E4DC] bg-[#FAF8F5] hover:border-[#18181B] hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-bold text-[#18181B]">{ch.label[lang]}</p>
+                      {disabled && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#71717A]" />}
                     </div>
-                  )}
-                </button>
-              );
-            })}
+                    {ch.subtext && (
+                      <p className="mt-0.5 text-xs text-[#52525B]">{ch.subtext[lang]}</p>
+                    )}
+                    {(isGolden || cashLocked || (life.explainImportant && ch.previewBadges?.length)) && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {isGolden && (
+                          <span className="rounded-md bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#B45309]">
+                            {lang === 'id' ? 'PILIHAN EKSKLUSIF KARAKTER' : 'EXCLUSIVE BUILD CHOICE'}
+                          </span>
+                        )}
+                        {life.explainImportant &&
+                          ch.previewBadges?.map((b) => (
+                            <span
+                              key={b}
+                              className="rounded-md border border-[#E8E4DC] bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#52525B]"
+                            >
+                              {b}
+                            </span>
+                          ))}
+                        {cashLocked && ch.costCash && (
+                          <span className="rounded-md bg-[#FFE4E6] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#BE123C]">
+                            {lang === 'id'
+                              ? `Saldo tidak cukup · Butuh ${formatIdr(ch.costCash)}`
+                              : `Insufficient funds · Needs ${formatIdr(ch.costCash)}`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
           </div>
         )}
       </motion.div>

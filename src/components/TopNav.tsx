@@ -16,7 +16,6 @@ import { useLifeStore } from '@/life/useLifeStore';
 import { UI } from '@/i18n/uiStrings';
 import { soundEngine } from '@/engine/audio';
 import { ItsLifeLogo } from './ItsLifeLogo';
-import { CreatorBadge } from './CreatorBadge';
 
 export function TopNav() {
   const lang = useGameStore((s) => s.lang);
@@ -44,8 +43,8 @@ export function TopNav() {
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[#E8E4DC] bg-[#FAF8F5]/88 backdrop-blur-xl">
       <div className="mx-auto flex h-15 max-w-5xl items-center justify-between gap-2 px-3.5 sm:px-6">
-        {/* Brand mark + discreet By KM signature pill */}
-        <div className="flex min-w-0 items-center gap-2.5">
+        {/* Clean Brand Header: ItsLife by KM ONLY */}
+        <div className="flex min-w-0 items-center">
           <button
             id="nav-brand-home"
             type="button"
@@ -53,29 +52,17 @@ export function TopNav() {
               soundEngine.playClick();
               setView('home');
             }}
-            className="group flex min-w-0 shrink-0 items-center gap-2.5 text-left focus:outline-none"
-            aria-label="ItsLife Home"
+            className="group flex min-w-0 shrink-0 items-center gap-2 text-left focus:outline-none min-h-[44px]"
+            aria-label="ItsLife by KM Home"
           >
             <ItsLifeLogo className="h-8 w-8 shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3" />
-            <div className="flex flex-col">
-              <span className="display-heading text-[19px] sm:text-[21px] font-extrabold tracking-tight text-[#18181B] leading-none">
-                Its<span className="text-[#FF6B6B]">Life</span>
+            <span className="display-heading whitespace-nowrap text-[18px] sm:text-[21px] font-extrabold tracking-tight text-[#18181B] leading-none">
+              Its<span className="text-[#FF6B6B]">Life</span>{' '}
+              <span className="font-sans text-[12px] sm:text-[13px] font-semibold tracking-normal text-[#71717A]">
+                by KM
               </span>
-              <span className="meta-label hidden text-[9px] font-semibold text-[#71717A] sm:block mt-0.5">
-                {UI.brandTagline[lang]}
-              </span>
-            </div>
+            </span>
           </button>
-
-          <div
-            className={
-              view === 'play' || view === 'life_play'
-                ? 'hidden md:flex shrink-0'
-                : 'hidden sm:flex shrink-0'
-            }
-          >
-            <CreatorBadge variant="compact" />
-          </div>
         </div>
 
         {/* Right Controls */}

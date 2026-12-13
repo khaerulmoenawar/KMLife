@@ -1,17 +1,23 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, StateStorage } from 'zustand/middleware';
+import { LocalizedText } from '@/types/story';
 import {
   ArchivedLifeSummary,
   AutoInvestConfig,
   EventChoice,
+  FinancialLedgerEntry,
+  FloatingDeltaItem,
   InsuranceTier,
   LifePerson,
+  LifeSaveSlot,
   LifeSetupConfig,
   LifeState,
   LifeTabId,
   MiniGameResult,
+  ParentingStyle,
   PetKind,
   SportId,
+  WeddingTierId,
   WeeklySchedule,
 } from './types';
 import {
@@ -20,6 +26,7 @@ import {
   applyMiniGameResult,
   buildArchivedSummary,
   buildYearlyChecklist,
+  computePayslip,
   continueAsHeir,
   createCheckpointSnapshot,
   createNewLife,
@@ -30,6 +37,11 @@ import {
   skipQuietYears,
 } from './engine';
 import { clamp, computeNetWorth, formatIdr, hashStr, seededRand } from './format';
+import {
+  AGE_GATES,
+  checkCareerExtraPrereq,
+  checkCareerMajorMatch,
+} from './ageGates';
 import {
   CAREER_TRACKS,
   INDEPENDENT_BUSINESSES,
@@ -47,20 +59,34 @@ import {
 } from './data/assetsData';
 import {
   CAMPUS_OPTIONS,
+  CHILD_ACTIVITIES,
   INSURANCE_TIERS,
   LIFESTYLE_ACTIONS,
   PETS_CATALOG,
   PRO_CERTIFICATIONS,
   SMA_OPTIONS,
   SPORTS_CATALOG,
+  TODDLER_ACTIVITIES,
   UNIVERSITY_MAJORS,
 } from './data/activitiesData';
 import { getCityById, getCountryById } from './data/worldData';
 import { evaluateNewStamps } from './data/stampsData';
+import { buildDailyChallengeConfig, getTodayDateKey } from './socialAndDaily';
 import { soundEngine, triggerHaptic } from '@/engine/audio';
 import { recordChoiceVote, recordEndingUnlock, syncCloudProfile } from '@/lib/supabase';
 
-export type LifeShortcutModal = 'look' | 'stamps' | 'news' | 'move' | 'history' | 'diary' | 'status' | null;
+export type LifeShortcutModal =
+  | 'look'
+  | 'stamps'
+  | 'news'
+  | 'move'
+  | 'history'
+  | 'diary'
+  | 'status'
+  | 'dynasty'
+  | 'slots'
+  | 'daily_board'
+  | null;
 
 const memFallback = new Map<string, string>();
 const safeStorage: StateStorage = {
@@ -94,8 +120,92 @@ export interface ToastNotice {
   tone: 'success' | 'info' | 'warn';
 }
 
+function appendLedger(
+  cur: LifeState,
+  amount: number,
+  category: FinancialLedgerEntry['category'],
+  label: LocalizedText
+): FinancialLedgerEntry[] {
+  if (amount === 0) return cur.ledger ?? [];
+  return [
+    {
+      id: `led_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+      age: cur.age,
+      year: cur.currentYear,
+      amount: Math.round(amount),
+      category,
+      label,
+    },
+    ...(cur.ledger ?? []),
+  ].slice(0, 80);
+}
+
+function syncSaveSlots(
+  slots: Partial<Record<1 | 2 | 3, LifeSaveSlot>>,
+  slotId: 1 | 2 | 3,
+  life: LifeState | null
+): Partial<Record<1 | 2 | 3, LifeSaveSlot>> {
+  if (!life) return slots;
+  return {
+    ...slots,
+    [slotId]: {
+      slotId,
+      savedAt: new Date().toISOString(),
+      life,
+    },
+  };
+}
+
+function diffFloatingDeltas(prev: LifeState, next: LifeState): FloatingDeltaItem[] {
+  const items: FloatingDeltaItem[] = [];
+  const stamp = `${Date.now()}_${Math.floor(Math.random() * 999)}`;
+  const cashDiff = Math.round(next.cash - prev.cash);
+  if (cashDiff !== 0) {
+    items.push({
+      id: `fd_cash_${stamp}`,
+      label: `${cashDiff > 0 ? '+' : ''}${formatIdr(cashDiff)}`,
+      tone: cashDiff > 0 ? 'money_pos' : 'money_neg',
+    });
+  }
+  const hDiff = Math.round(next.primary.health - prev.primary.health);
+  if (hDiff !== 0) {
+    items.push({
+      id: `fd_hp_${stamp}`,
+      label: `${hDiff > 0 ? '+' : ''}${hDiff} Sehat`,
+      tone: hDiff > 0 ? 'positive' : 'negative',
+    });
+  }
+  const hapDiff = Math.round(next.primary.happiness - prev.primary.happiness);
+  if (hapDiff !== 0) {
+    items.push({
+      id: `fd_hap_${stamp}`,
+      label: `${hapDiff > 0 ? '+' : ''}${hapDiff} Bahagia`,
+      tone: hapDiff > 0 ? 'positive' : 'negative',
+    });
+  }
+  const smDiff = Math.round(next.primary.smarts - prev.primary.smarts);
+  if (smDiff !== 0) {
+    items.push({
+      id: `fd_sm_${stamp}`,
+      label: `${smDiff > 0 ? '+' : ''}${smDiff} Cerdas`,
+      tone: smDiff > 0 ? 'positive' : 'negative',
+    });
+  }
+  const stDiff = Math.round(next.primary.stress - prev.primary.stress);
+  if (Math.abs(stDiff) >= 3) {
+    items.push({
+      id: `fd_st_${stamp}`,
+      label: `${stDiff > 0 ? '+' : ''}${stDiff} Stres`,
+      tone: stDiff < 0 ? 'positive' : 'negative',
+    });
+  }
+  return items.slice(0, 4);
+}
+
 interface LifeStoreState {
   life: LifeState | null;
+  activeSlotId: 1 | 2 | 3;
+  saveSlots: Partial<Record<1 | 2 | 3, LifeSaveSlot>>;
   activeTab: LifeTabId;
   shortcutModal: LifeShortcutModal;
   showRecap: boolean;
@@ -103,6 +213,7 @@ interface LifeStoreState {
   allUnlockedStamps: string[];
   totalLivesStarted: number;
   toast: ToastNotice | null;
+  floatingDeltas: FloatingDeltaItem[];
 
   // Navigation & UI
   setActiveTab: (tab: LifeTabId) => void;
@@ -110,9 +221,16 @@ interface LifeStoreState {
   setShowRecap: (show: boolean) => void;
   clearToast: () => void;
   pushToast: (textId: string, textEn: string, tone?: 'success' | 'info' | 'warn') => void;
+  pushFloatingDeltas: (items: FloatingDeltaItem[]) => void;
+  clearFloatingDeltas: () => void;
+
+  // 3 Save Slots & Daily Challenge
+  switchSaveSlot: (slotId: 1 | 2 | 3) => void;
+  deleteSaveSlot: (slotId: 1 | 2 | 3) => void;
+  startDailyLifeChallenge: () => void;
 
   // Core Life Loop
-  startNewLife: (config: LifeSetupConfig) => void;
+  startNewLife: (config: LifeSetupConfig, targetSlot?: 1 | 2 | 3) => void;
   ageUp: () => void;
   skipYears: () => void;
   openNextEvent: () => void;
@@ -128,6 +246,7 @@ interface LifeStoreState {
   saveRealLifeAction: (value: string, ifThen: string) => void;
 
   // Tab 2: Activities
+  doEarlyStageActivity: (activityId: string) => void;
   chooseSchool: (schoolId: string, stage: 'sma' | 'uni', majorId?: string) => void;
   chooseEkskul: (ekskulId: string) => void;
   enrollS2: () => void;
@@ -142,8 +261,10 @@ interface LifeStoreState {
   // Tab 3: People
   useTemuSapa: () => { matched: LifePerson | null };
   interactWithPerson: (personId: string, action: 'meet' | 'honest' | 'treat') => void;
-  advancePartnerStage: () => void;
+  advancePartnerStage: (weddingTier?: WeddingTierId) => void;
+  breakupOrDivorcePartner: () => void;
   haveChildWithPartner: () => void;
+  setChildParentingStyle: (childId: string, style: ParentingStyle) => void;
   adoptPet: (kind: PetKind, petName: string) => void;
 
   // Tab 4: Work
@@ -154,9 +275,12 @@ interface LifeStoreState {
   runMinisterAgenda: (agendaId: string) => void;
   runSideHustle: (hustleId: string) => void;
   startIndependentBusiness: (businessId: string) => void;
+  upgradeBusiness: (businessId: string) => void;
+  sellBusiness: (businessId: string) => void;
   attemptShadyShortcut: (shortcutId: string) => void;
 
   // Tab 5: Assets
+  countPiggyBank: () => void;
   buyInvestment: (instrumentId: string, amount: number) => void;
   sellInvestment: (instrumentId: string, amount: number) => void;
   updateAutoInvest: (cfg: AutoInvestConfig) => void;
@@ -189,6 +313,8 @@ export const useLifeStore = create<LifeStoreState>()(
   persist(
     (set, get) => ({
       life: null,
+      activeSlotId: 1,
+      saveSlots: {},
       activeTab: 'life',
       shortcutModal: null,
       showRecap: false,
@@ -196,6 +322,7 @@ export const useLifeStore = create<LifeStoreState>()(
       allUnlockedStamps: [],
       totalLivesStarted: 0,
       toast: null,
+      floatingDeltas: [],
 
       setActiveTab: (tab) => {
         soundEngine.playClick();
@@ -211,18 +338,66 @@ export const useLifeStore = create<LifeStoreState>()(
       clearToast: () => set({ toast: null }),
       pushToast: (textId, textEn, tone = 'info') =>
         set({ toast: { id: Date.now(), textId, textEn, tone } }),
+      pushFloatingDeltas: (items) => {
+        if (items.length === 0) return;
+        set({ floatingDeltas: items });
+      },
+      clearFloatingDeltas: () => set({ floatingDeltas: [] }),
 
-      startNewLife: (config) => {
+      switchSaveSlot: (slotId) => {
+        const cur = get().life;
+        const curSlot = get().activeSlotId;
+        const nextSlots = syncSaveSlots(get().saveSlots, curSlot, cur);
+        const target = nextSlots[slotId]?.life ?? null;
+        soundEngine.playCardSlide();
+        set({
+          activeSlotId: slotId,
+          saveSlots: nextSlots,
+          life: target,
+          activeTab: 'life',
+          showRecap: Boolean(target?.isDead),
+          shortcutModal: null,
+        });
+      },
+
+      deleteSaveSlot: (slotId) => {
+        const nextSlots = { ...get().saveSlots };
+        delete nextSlots[slotId];
+        const deletingActive = get().activeSlotId === slotId;
+        soundEngine.playClick();
+        set({
+          saveSlots: nextSlots,
+          life: deletingActive ? null : get().life,
+          showRecap: deletingActive ? false : get().showRecap,
+        });
+      },
+
+      startDailyLifeChallenge: () => {
+        const cfg = buildDailyChallengeConfig(getTodayDateKey());
+        get().startNewLife(cfg, 3);
+        get().pushToast(
+          `Tantangan Harian ${cfg.dailySeed} dimulai!`,
+          `Daily Seeded Challenge ${cfg.dailySeed} started!`,
+          'info'
+        );
+      },
+
+      startNewLife: (config, targetSlot) => {
         soundEngine.playMemoryUnlock();
         const runNumber = get().totalLivesStarted + 1;
+        const slotId = targetSlot ?? get().activeSlotId;
         const fresh = createNewLife(config, runNumber);
+        const saveSlots = syncSaveSlots(get().saveSlots, slotId, fresh);
         set({
           life: fresh,
+          activeSlotId: slotId,
+          saveSlots,
           activeTab: 'life',
           shortcutModal: null,
           showRecap: false,
           totalLivesStarted: runNumber,
           toast: null,
+          floatingDeltas: [],
         });
       },
 
@@ -262,7 +437,9 @@ export const useLifeStore = create<LifeStoreState>()(
           finalLife = { ...life, activeEvent: firstEv, eventQueue: rest };
         }
 
-        set({ life: finalLife, archivedLives, allUnlockedStamps });
+        const saveSlots = syncSaveSlots(get().saveSlots, get().activeSlotId, finalLife);
+        const deltas = diffFloatingDeltas(cur, finalLife);
+        set({ life: finalLife, saveSlots, archivedLives, allUnlockedStamps, floatingDeltas: deltas });
       },
 
       skipYears: () => {
@@ -281,7 +458,8 @@ export const useLifeStore = create<LifeStoreState>()(
           const [firstEv, ...rest] = life.eventQueue;
           finalLife = { ...life, activeEvent: firstEv, eventQueue: rest };
         }
-        set({ life: finalLife, archivedLives, allUnlockedStamps });
+        const saveSlots = syncSaveSlots(get().saveSlots, get().activeSlotId, finalLife);
+        set({ life: finalLife, saveSlots, archivedLives, allUnlockedStamps, floatingDeltas: diffFloatingDeltas(cur, finalLife) });
       },
 
       openNextEvent: () => {
@@ -295,6 +473,14 @@ export const useLifeStore = create<LifeStoreState>()(
       chooseEventOption: async (choice) => {
         const cur = get().life;
         if (!cur || !cur.activeEvent) return;
+        if (choice.costCash && choice.costCash > 0 && cur.cash < choice.costCash) {
+          get().pushToast(
+            `Saldo tidak cukup (butuh ${formatIdr(choice.costCash)}).`,
+            `Insufficient funds (requires ${formatIdr(choice.costCash)}).`,
+            'warn'
+          );
+          return;
+        }
         const event = cur.activeEvent;
         soundEngine.playClick();
 
@@ -315,7 +501,8 @@ export const useLifeStore = create<LifeStoreState>()(
 
         const updated = resolveEventChoice(cur, event, choice, livePct);
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        const saveSlots = syncSaveSlots(get().saveSlots, get().activeSlotId, life);
+        set({ life, saveSlots, allUnlockedStamps, floatingDeltas: diffFloatingDeltas(cur, life) });
       },
 
       recordReflectiveRethink: () => {
@@ -351,7 +538,8 @@ export const useLifeStore = create<LifeStoreState>()(
         else soundEngine.playWrong();
         const updated = applyMiniGameResult(cur, result);
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        const saveSlots = syncSaveSlots(get().saveSlots, get().activeSlotId, life);
+        set({ life, saveSlots, allUnlockedStamps, floatingDeltas: diffFloatingDeltas(cur, life) });
       },
 
       abandonMiniGame: () => {
@@ -419,6 +607,47 @@ export const useLifeStore = create<LifeStoreState>()(
       },
 
       // --- TAB 2: ACTIVITIES ---
+      doEarlyStageActivity: (activityId) => {
+        const cur = get().life;
+        if (!cur) return;
+        if (cur.toddlerActivityDoneThisYear) {
+          get().pushToast('Aktivitas tumbuh kembang tahun ini sudah dilakukan.', 'Already completed this year’s growth activity.', 'info');
+          return;
+        }
+        const all = [...TODDLER_ACTIVITIES, ...CHILD_ACTIVITIES];
+        const def = all.find((a) => a.id === activityId);
+        if (!def || cur.age < def.minAge || cur.age > def.maxAge) return;
+        const cost = def.cost ?? 0;
+        if (cost > 0 && cur.cash < cost) {
+          get().pushToast(`Saldo celengan tidak cukup (${formatIdr(cost)}).`, `Insufficient savings (${formatIdr(cost)}).`, 'warn');
+          return;
+        }
+        soundEngine.playCorrect();
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - cost,
+          ledger: cost > 0 ? appendLedger(cur, -cost, 'purchase', def.name) : cur.ledger,
+          toddlerActivityDoneThisYear: true,
+          primary: {
+            ...cur.primary,
+            health: clamp(cur.primary.health + (def.healthDelta ?? 0)),
+            happiness: clamp(cur.primary.happiness + (def.happinessDelta ?? 0)),
+            smarts: clamp(cur.primary.smarts + (def.smartsDelta ?? 0)),
+          },
+          people: def.bondDelta
+            ? cur.people.map((p) => (p.alive && p.role === 'parent' ? { ...p, bond: clamp(p.bond + def.bondDelta!) } : p))
+            : cur.people,
+        };
+        const { life, allUnlockedStamps } = finalizeStamps(nextLife, get().allUnlockedStamps);
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
+        get().pushToast(`${def.name.id} selesai!`, `${def.name.en} done!`, 'success');
+      },
+
       chooseSchool: (schoolId, stage, majorId) => {
         const cur = get().life;
         if (!cur) return;
@@ -437,8 +666,9 @@ export const useLifeStore = create<LifeStoreState>()(
           get().pushToast(`Butuh Bahasa Inggris minimal ${opt.minEnglish}.`, `Requires English of at least ${opt.minEnglish}.`, 'warn');
           return;
         }
-        if (cur.cash < opt.annualTuition && stage === 'uni') {
-          get().pushToast(`Uang pangkal butuh ${formatIdr(opt.annualTuition)}.`, `Tuition requires ${formatIdr(opt.annualTuition)}.`, 'warn');
+        const tuitionDue = opt.annualTuition > 0 ? opt.annualTuition : 0;
+        if (tuitionDue > 0 && cur.cash < tuitionDue) {
+          get().pushToast(`Saldo tidak cukup — uang pangkal butuh ${formatIdr(tuitionDue)}.`, `Insufficient funds — tuition requires ${formatIdr(tuitionDue)}.`, 'warn');
           return;
         }
 
@@ -447,7 +677,8 @@ export const useLifeStore = create<LifeStoreState>()(
         const cp = createCheckpointSnapshot(cur, { id: stage === 'sma' ? 'Pilih SMA' : 'Pilih Kampus', en: stage === 'sma' ? 'Choose High School' : 'Choose University' }, opt.name);
         const updated: LifeState = {
           ...cur,
-          cash: stage === 'uni' ? cur.cash - opt.annualTuition : cur.cash,
+          cash: cur.cash - tuitionDue,
+          ledger: tuitionDue > 0 ? appendLedger(cur, -tuitionDue, 'education', { id: `Uang Pangkal: ${opt.name.id}`, en: `Tuition: ${opt.name.en}` }) : cur.ledger,
           primary: { ...cur.primary, smarts: clamp(cur.primary.smarts + 4) },
           secondary: {
             ...cur.secondary,
@@ -482,47 +713,59 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`Resmi masuk ${opt.name.id}!`, `Enrolled at ${opt.name.en}!`, 'success');
       },
 
       chooseEkskul: (ekskulId) => {
         const cur = get().life;
-        if (!cur) return;
+        if (!cur || cur.age < AGE_GATES.SCHOOL_MIN) return;
         soundEngine.playClick();
-        set({
-          life: {
-            ...cur,
-            education: { ...cur.education, ekskulId },
-            primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 3) },
-            secondary: { ...cur.secondary, network: clamp(cur.secondary.network + 4) },
-          },
-        });
+        const nextLife: LifeState = {
+          ...cur,
+          education: { ...cur.education, ekskulId },
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 3) },
+          secondary: { ...cur.secondary, network: clamp(cur.secondary.network + 4) },
+        };
+        set({ life: nextLife, floatingDeltas: diffFloatingDeltas(cur, nextLife) });
         get().pushToast('Ekskul dipilih!', 'Club joined!', 'success');
       },
 
       enrollS2: () => {
         const cur = get().life;
-        if (!cur || cur.education.inS2 || cur.education.tier === 's2') return;
+        if (!cur || cur.age < AGE_GATES.ADULT_MIN || cur.education.inS2 || cur.education.tier === 's2') return;
+        if (cur.education.tier !== 's1') {
+          get().pushToast('Selesaikan S1 terlebih dulu.', 'Complete your S1 degree first.', 'warn');
+          return;
+        }
         if (cur.cash < 22_000_000) {
-          get().pushToast('Butuh Rp 22 jt untuk semester awal S2 malam.', 'Needs Rp 22M for evening Master’s enrollment.', 'warn');
+          get().pushToast('Saldo tidak cukup — butuh Rp 22 jt untuk semester awal S2.', 'Insufficient funds — needs Rp 22M for Master’s enrollment.', 'warn');
           return;
         }
         soundEngine.playCorrect();
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - 22_000_000,
+          ledger: appendLedger(cur, -22_000_000, 'education', { id: 'Pendaftaran S2 Malam', en: 'Master’s Enrollment' }),
+          education: { ...cur.education, inS2: true, s2YearsLeft: 2 },
+          primary: { ...cur.primary, stress: clamp(cur.primary.stress + 6) },
+        };
         set({
-          life: {
-            ...cur,
-            cash: cur.cash - 22_000_000,
-            education: { ...cur.education, inS2: true, s2YearsLeft: 2 },
-            primary: { ...cur.primary, stress: clamp(cur.primary.stress + 6) },
-          },
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast('Terdaftar kuliah S2 malam (2 tahun)!', 'Enrolled in 2-year evening Master’s!', 'success');
       },
 
       updateWeeklySchedule: (schedule) => {
         const cur = get().life;
-        if (!cur) return;
+        if (!cur || cur.age < AGE_GATES.WEEKLY_SCHEDULE_MIN) return;
         soundEngine.playClick();
         const total = schedule.courses + schedule.friends + schedule.sideHustle;
         const sleepDef = Math.max(0, 12 - schedule.sleep);
@@ -533,6 +776,11 @@ export const useLifeStore = create<LifeStoreState>()(
       startSimExam: (licenseType) => {
         const cur = get().life;
         if (!cur) return;
+        const reqAge = licenseType === 'simA' ? AGE_GATES.SIM_A_MIN : AGE_GATES.SIM_C_MIN;
+        if (cur.age < reqAge) {
+          get().pushToast(`Terbuka di Usia ${reqAge}.`, `Unlocks at Age ${reqAge}.`, 'warn');
+          return;
+        }
         if (cur.licenses[licenseType]) return;
         if (cur.simFailedThisYear[licenseType]) {
           get().pushToast('Gagal tahun ini — coba lagi tahun depan!', 'Failed this year — retry next year!', 'warn');
@@ -540,30 +788,41 @@ export const useLifeStore = create<LifeStoreState>()(
         }
         const fee = licenseType === 'simA' ? 300_000 : 150_000;
         if (cur.cash < fee) {
-          get().pushToast(`Biaya ujian ${formatIdr(fee)}.`, `Exam fee is ${formatIdr(fee)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya ujian ${formatIdr(fee)}.`, `Insufficient funds — exam fee is ${formatIdr(fee)}.`, 'warn');
           return;
         }
         soundEngine.playCardSlide();
-        set({
-          life: {
-            ...cur,
-            cash: cur.cash - fee,
-            activeMiniGame: {
-              id: `mg_sim_${licenseType}_${Date.now()}`,
-              kind: 'sim_theory',
-              licenseType,
-              title: {
-                id: licenseType === 'simA' ? 'Ujian Teori SIM A (Mobil)' : 'Ujian Teori SIM C (Motor)',
-                en: licenseType === 'simA' ? 'SIM A Car Theory Exam' : 'SIM C Motorcycle Theory Exam',
-              },
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - fee,
+          ledger: appendLedger(cur, -fee, 'purchase', {
+            id: licenseType === 'simA' ? 'Biaya Ujian SIM A' : 'Biaya Ujian SIM C',
+            en: licenseType === 'simA' ? 'SIM A Exam Fee' : 'SIM C Exam Fee',
+          }),
+          activeMiniGame: {
+            id: `mg_sim_${licenseType}_${Date.now()}`,
+            kind: 'sim_theory',
+            licenseType,
+            title: {
+              id: licenseType === 'simA' ? 'Ujian Teori SIM A (Mobil)' : 'Ujian Teori SIM C (Motor)',
+              en: licenseType === 'simA' ? 'SIM A Car Theory Exam' : 'SIM C Motorcycle Theory Exam',
             },
           },
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
       },
 
       startProCertExam: (certId) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.PRO_CERT_MIN) {
+          get().pushToast('Sertifikasi profesional terbuka di Usia 18.', 'Professional certifications unlock at Age 18.', 'warn');
+          return;
+        }
         if (cur.certTakenThisYear) {
           get().pushToast('Maksimal 1 ujian sertifikasi per tahun.', 'Limit 1 certification exam per year.', 'warn');
           return;
@@ -571,21 +830,25 @@ export const useLifeStore = create<LifeStoreState>()(
         const def = PRO_CERTIFICATIONS.find((c) => c.id === certId);
         if (!def) return;
         if (cur.cash < def.fee) {
-          get().pushToast(`Biaya ujian ${formatIdr(def.fee)}.`, `Exam fee is ${formatIdr(def.fee)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya ujian ${formatIdr(def.fee)}.`, `Insufficient funds — exam fee is ${formatIdr(def.fee)}.`, 'warn');
           return;
         }
         soundEngine.playCardSlide();
-        set({
-          life: {
-            ...cur,
-            cash: cur.cash - def.fee,
-            activeMiniGame: {
-              id: `mg_cert_${certId}_${Date.now()}`,
-              kind: 'pro_cert_exam',
-              certType: certId,
-              title: def.name,
-            },
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - def.fee,
+          ledger: appendLedger(cur, -def.fee, 'education', def.name),
+          activeMiniGame: {
+            id: `mg_cert_${certId}_${Date.now()}`,
+            kind: 'pro_cert_exam',
+            certType: certId,
+            title: def.name,
           },
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
       },
 
@@ -598,26 +861,34 @@ export const useLifeStore = create<LifeStoreState>()(
         }
         const def = SPORTS_CATALOG.find((s) => s.id === sportId);
         if (!def) return;
+        if (cur.age < def.minAge) {
+          get().pushToast(`Terbuka di Usia ${def.minAge}.`, `Unlocks at Age ${def.minAge}.`, 'warn');
+          return;
+        }
         if (cur.cash < def.annualCost) {
-          get().pushToast(`Biaya ${formatIdr(def.annualCost)}.`, `Requires ${formatIdr(def.annualCost)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya ${formatIdr(def.annualCost)}.`, `Insufficient funds — costs ${formatIdr(def.annualCost)}.`, 'warn');
           return;
         }
         soundEngine.playCorrect();
         const nextLv = Math.min(10, (cur.sportLevels[sportId] ?? 1) + 1);
-        set({
-          life: {
-            ...cur,
-            cash: cur.cash - def.annualCost,
-            sportDoneThisYear: true,
-            sportLevels: { ...cur.sportLevels, [sportId]: nextLv },
-            primary: {
-              ...cur.primary,
-              health: clamp(cur.primary.health + def.healthGain),
-              stress: clamp(cur.primary.stress - def.stressRelief),
-              happiness: clamp(cur.primary.happiness + 3),
-            },
-            secondary: { ...cur.secondary, charm: clamp(cur.secondary.charm + def.charmGain) },
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - def.annualCost,
+          ledger: def.annualCost > 0 ? appendLedger(cur, -def.annualCost, 'health', def.name) : cur.ledger,
+          sportDoneThisYear: true,
+          sportLevels: { ...cur.sportLevels, [sportId]: nextLv },
+          primary: {
+            ...cur.primary,
+            health: clamp(cur.primary.health + def.healthGain),
+            stress: clamp(cur.primary.stress - def.stressRelief),
+            happiness: clamp(cur.primary.happiness + 3),
           },
+          secondary: { ...cur.secondary, charm: clamp(cur.secondary.charm + def.charmGain) },
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`${def.name.id} naik ke Lv ${nextLv}!`, `${def.name.en} reached Lv ${nextLv}!`, 'success');
       },
@@ -627,6 +898,10 @@ export const useLifeStore = create<LifeStoreState>()(
         if (!cur) return;
         const def = LIFESTYLE_ACTIONS.find((a) => a.id === actionId);
         if (!def) return;
+        if (cur.age < def.minAge) {
+          get().pushToast(`Terbuka di Usia ${def.minAge}.`, `Unlocks at Age ${def.minAge}.`, 'warn');
+          return;
+        }
         if (def.category === 'retirement' && cur.retirementActivityDoneThisYear) {
           get().pushToast('Kegiatan pensiun tahun ini sudah dilakukan.', 'Retirement activity already done this year.', 'info');
           return;
@@ -636,17 +911,19 @@ export const useLifeStore = create<LifeStoreState>()(
           return;
         }
         if (cur.cash < def.cost) {
-          get().pushToast(`Butuh ${formatIdr(def.cost)}.`, `Needs ${formatIdr(def.cost)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — butuh ${formatIdr(def.cost)}.`, `Insufficient funds — needs ${formatIdr(def.cost)}.`, 'warn');
           return;
         }
         soundEngine.playCoin();
         const hasPhone = cur.gadgets.some((g) => g.kind === 'phone');
         const followersAdded = def.followerGain ? Math.round(def.followerGain * (hasPhone ? 1.3 : 1)) : 0;
         const nextSkills = def.skillBoost ? addSkillXp(cur.skills, def.skillBoost, 35) : cur.skills;
+        const netMoney = (def.cashReward ?? 0) - def.cost;
 
         const updated: LifeState = {
           ...cur,
-          cash: cur.cash - def.cost + (def.cashReward ?? 0),
+          cash: cur.cash + netMoney,
+          ledger: netMoney !== 0 ? appendLedger(cur, netMoney, netMoney > 0 ? 'income' : 'purchase', def.name) : cur.ledger,
           followers: cur.followers + followersAdded,
           skills: nextSkills,
           lifestyleDoneThisYear: def.category !== 'retirement' ? true : cur.lifestyleDoneThisYear,
@@ -667,7 +944,12 @@ export const useLifeStore = create<LifeStoreState>()(
               : cur.people,
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(
           followersAdded > 0 ? `${def.name.id} (+${followersAdded} pengikut)!` : `${def.name.id} selesai!`,
           followersAdded > 0 ? `${def.name.en} (+${followersAdded} followers)!` : `${def.name.en} done!`,
@@ -678,6 +960,10 @@ export const useLifeStore = create<LifeStoreState>()(
       setInsurance: (tier) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.INSURANCE_CONTROL_MIN) {
+          get().pushToast('Asuransi ditanggung orang tua sampai Usia 18.', 'Health insurance is covered by parents until Age 18.', 'info');
+          return;
+        }
         soundEngine.playClick();
         set({ life: { ...cur, insurance: tier } });
         const def = INSURANCE_TIERS.find((t) => t.id === tier);
@@ -688,30 +974,42 @@ export const useLifeStore = create<LifeStoreState>()(
         const cur = get().life;
         if (!cur) return;
         const tier = INSURANCE_TIERS.find((t) => t.id === cur.insurance) ?? INSURANCE_TIERS[0];
-        if (cur.cash < tier.clinicCost) {
-          get().pushToast(`Biaya klinik ${formatIdr(tier.clinicCost)}.`, `Clinic fee is ${formatIdr(tier.clinicCost)}.`, 'warn');
+        const fee = cur.age < AGE_GATES.ADULT_MIN ? 0 : tier.clinicCost;
+        if (cur.cash < fee) {
+          get().pushToast(`Saldo tidak cukup — biaya klinik ${formatIdr(fee)}.`, `Insufficient funds — clinic fee is ${formatIdr(fee)}.`, 'warn');
           return;
         }
         soundEngine.playCorrect();
-        set({
-          life: {
-            ...cur,
-            cash: cur.cash - tier.clinicCost,
-            sickCondition: null,
-            primary: {
-              ...cur.primary,
-              health: clamp(cur.primary.health + 14),
-              stress: clamp(cur.primary.stress - 10),
-            },
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - fee,
+          ledger: fee > 0 ? appendLedger(cur, -fee, 'health', { id: 'Berobat di Klinik', en: 'Clinic Visit' }) : cur.ledger,
+          sickCondition: null,
+          primary: {
+            ...cur.primary,
+            health: clamp(cur.primary.health + 14),
+            stress: clamp(cur.primary.stress - 10),
           },
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
-        get().pushToast('Selesai berobat di klinik! Kondisi membaik.', 'Clinic visit complete! Feeling much better.', 'success');
+        get().pushToast(
+          cur.age < 18 ? 'Pemeriksaan anak selesai! Kondisi pulih.' : 'Selesai berobat di klinik! Kondisi membaik.',
+          cur.age < 18 ? 'Pediatric checkup done! Feeling stronger.' : 'Clinic visit complete! Feeling much better.',
+          'success'
+        );
       },
 
       // --- TAB 3: PEOPLE ---
       useTemuSapa: () => {
         const cur = get().life;
-        if (!cur || cur.age < 17) return { matched: null };
+        if (!cur || cur.age < AGE_GATES.TEEN_DATING_MIN) {
+          get().pushToast('Terbuka di Usia 15.', 'Unlocks at Age 15.', 'warn');
+          return { matched: null };
+        }
         if (cur.temuSapaLeftThisYear <= 0) {
           get().pushToast('Sisa sapa TemuSapa tahun ini habis.', 'No TemuSapa swipes left this year.', 'info');
           return { matched: null };
@@ -732,12 +1030,14 @@ export const useLifeStore = create<LifeStoreState>()(
           [['kreatif', 'creative'], ['jujur', 'honest']],
         ];
         const chosenPair = traitPairs[seed % traitPairs.length];
+        const isTeen = cur.age < AGE_GATES.ADULT_MIN;
+        const partnerAge = isTeen ? Math.max(15, Math.min(17, cur.age + ((seed % 3) - 1))) : Math.max(18, cur.age + ((seed % 5) - 2));
         const newPartner: LifePerson = {
           id: `person_partner_${Date.now()}`,
           name: matchName,
           role: 'partner',
           gender: matchGender,
-          age: Math.max(18, cur.age + ((seed % 5) - 2)),
+          age: partnerAge,
           alive: true,
           bond: 54 + Math.min(20, Math.round(cur.secondary.charm / 5)),
           expression: 'happy',
@@ -746,8 +1046,10 @@ export const useLifeStore = create<LifeStoreState>()(
             { id: chosenPair[1][0], en: chosenPair[1][1] },
           ],
           avatar: makeProceduralAvatar(seed + 9, matchGender),
-          occupation: { id: 'Desainer & Profesional Muda', en: 'Designer & Young Professional' },
-          monthlyIncome: 11_000_000,
+          occupation: isTeen
+            ? { id: 'Pelajar SMA', en: 'High School Student' }
+            : { id: 'Desainer & Profesional Muda', en: 'Designer & Young Professional' },
+          monthlyIncome: isTeen ? 0 : 11_000_000,
           relationshipStage: 'crush',
           relationshipStartYear: cur.currentYear,
           interactedCountThisYear: 0,
@@ -755,29 +1057,34 @@ export const useLifeStore = create<LifeStoreState>()(
             {
               age: cur.age,
               year: cur.currentYear,
-              text: { id: 'Pertama kali cocok dan menyapa lewat TemuSapa.', en: 'Matched and chatted for the first time on TemuSapa.' },
+              text: isTeen
+                ? { id: 'Mulai saling bertukar pesan sepulang sekolah.', en: 'Started exchanging notes after school.' }
+                : { id: 'Pertama kali cocok dan menyapa lewat TemuSapa.', en: 'Matched and chatted for the first time on TemuSapa.' },
             },
           ],
         };
 
-        set({
-          life: {
-            ...cur,
-            temuSapaLeftThisYear: cur.temuSapaLeftThisYear - 1,
-            people: [newPartner, ...cur.people],
-            diary: [
-              {
-                id: `d_match_${Date.now()}`,
-                age: cur.age,
-                year: cur.currentYear,
-                category: 'people',
-                title: { id: `Cocok di TemuSapa dengan ${matchName}!`, en: `Matched on TemuSapa with ${matchName}!` },
-                body: { id: 'Percakapan kopi pertama berlanjut hingga kafe hampir tutup.', en: 'First coffee chat stretched until closing time.' },
-              },
-              ...cur.diary,
-            ],
-          },
-        });
+        const nextLife: LifeState = {
+          ...cur,
+          temuSapaLeftThisYear: cur.temuSapaLeftThisYear - 1,
+          people: [newPartner, ...cur.people],
+          diary: [
+            {
+              id: `d_match_${Date.now()}`,
+              age: cur.age,
+              year: cur.currentYear,
+              category: 'people',
+              title: isTeen
+                ? { id: `Kenalan Spesial di Masa SMA: ${matchName}`, en: `High School Crush: ${matchName}` }
+                : { id: `Cocok di TemuSapa dengan ${matchName}!`, en: `Matched on TemuSapa with ${matchName}!` },
+              body: isTeen
+                ? { id: 'Pulang sekolah mendadak terasa lebih cepat dari biasanya.', en: 'The walk home from school suddenly feels much shorter.' }
+                : { id: 'Percakapan kopi pertama berlanjut hingga kafe hampir tutup.', en: 'First coffee chat stretched until closing time.' },
+            },
+            ...cur.diary,
+          ],
+        };
+        set({ life: nextLife, saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife) });
         return { matched: newPartner };
       },
 
@@ -785,52 +1092,64 @@ export const useLifeStore = create<LifeStoreState>()(
         const cur = get().life;
         if (!cur) return;
         const person = cur.people.find((p) => p.id === personId);
-        if (!person || !person.alive) return;
+        // STRICT REALISM: never interact with or gift deceased (ALM.) NPCs
+        if (!person || !person.alive) {
+          get().pushToast('Hanya bisa mengenang orang yang telah berpulang.', 'Can only cherish memories of loved ones who passed.', 'info');
+          return;
+        }
         if (person.interactedCountThisYear >= 2) {
           get().pushToast('Maksimal 2 interaksi per orang tiap tahun.', 'Max 2 interactions per person each year.', 'info');
           return;
         }
-        const cost = action === 'treat' ? 500_000 : 0;
+        if (action === 'treat' && cur.age < AGE_GATES.STUDENT_HUSTLE_MIN) {
+          get().pushToast('Traktir terbuka mulai Usia 15.', 'Treating unlocks at Age 15.', 'info');
+          return;
+        }
+        const cost = action === 'treat' ? (cur.age < 18 ? 150_000 : 500_000) : 0;
         if (cur.cash < cost) {
-          get().pushToast('Butuh Rp 500.000 untuk traktir.', 'Needs Rp 500,000 for a treat.', 'warn');
+          get().pushToast(`Saldo tidak cukup — butuh ${formatIdr(cost)} untuk traktir.`, `Insufficient funds — needs ${formatIdr(cost)} for a treat.`, 'warn');
           return;
         }
         soundEngine.playCorrect();
         const bondGain = action === 'treat' ? 12 : action === 'honest' ? 9 : 6;
         const memText =
           action === 'treat'
-            ? { id: 'Makan malam enak bersama (ditraktir).', en: 'Shared a celebratory dinner treat.' }
+            ? { id: 'Makan malam enak bersama (ditraktir).', en: 'Shared a celebratory meal treat.' }
             : action === 'honest'
             ? { id: 'Obrolan jujur dari hati ke hati.', en: 'Had an honest heart-to-heart talk.' }
             : { id: 'Bertemu santai dan bertukar kabar.', en: 'Met up to catch up warmly.' };
 
-        set({
-          life: {
-            ...cur,
-            cash: cur.cash - cost,
-            primary: {
-              ...cur.primary,
-              happiness: clamp(cur.primary.happiness + 4),
-              stress: clamp(cur.primary.stress - 3),
-            },
-            people: cur.people.map((p) =>
-              p.id === personId
-                ? {
-                    ...p,
-                    bond: clamp(p.bond + bondGain),
-                    expression: 'happy',
-                    sickThisYear: false,
-                    interactedCountThisYear: p.interactedCountThisYear + 1,
-                    memories: [{ age: cur.age, year: cur.currentYear, text: memText }, ...p.memories].slice(0, 15),
-                  }
-                : p
-            ),
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - cost,
+          ledger: cost > 0 ? appendLedger(cur, -cost, 'family', { id: `Traktir ${person.name}`, en: `Treat ${person.name}` }) : cur.ledger,
+          primary: {
+            ...cur.primary,
+            happiness: clamp(cur.primary.happiness + 4),
+            stress: clamp(cur.primary.stress - 3),
           },
+          people: cur.people.map((p) =>
+            p.id === personId
+              ? {
+                  ...p,
+                  bond: clamp(p.bond + bondGain),
+                  expression: 'happy',
+                  sickThisYear: false,
+                  interactedCountThisYear: p.interactedCountThisYear + 1,
+                  memories: [{ age: cur.age, year: cur.currentYear, text: memText }, ...p.memories].slice(0, 15),
+                }
+              : p
+          ),
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`Kedekatan dengan ${person.name} +${bondGain}!`, `Bond with ${person.name} +${bondGain}!`, 'success');
       },
 
-      advancePartnerStage: () => {
+      advancePartnerStage: (weddingTier = 'family_hall') => {
         const cur = get().life;
         if (!cur) return;
         const partner = cur.people.find((p) => p.role === 'partner' && p.alive);
@@ -839,14 +1158,28 @@ export const useLifeStore = create<LifeStoreState>()(
         const stage = partner.relationshipStage ?? 'crush';
         if (stage === 'married') return;
         const nextStage = stage === 'crush' ? 'dating' : stage === 'dating' ? 'engaged' : 'married';
+
+        // STRICT AGE GATE: Engagement & Marriage require Age 18+
+        if ((nextStage === 'engaged' || nextStage === 'married') && cur.age < AGE_GATES.MARRIAGE_MIN) {
+          get().pushToast('Lamaran & pernikahan terbuka di Usia 18.', 'Engagement & marriage unlock at Age 18.', 'warn');
+          return;
+        }
+
         const minBond = nextStage === 'dating' ? 60 : nextStage === 'engaged' ? 74 : 82;
         if (partner.bond < minBond) {
           get().pushToast(`Butuh kedekatan minimal ${minBond} dulu.`, `Requires at least ${minBond} bond first.`, 'warn');
           return;
         }
-        const cost = nextStage === 'married' ? 25_000_000 : nextStage === 'engaged' ? 4_000_000 : 0;
+
+        const weddingPlans: Record<WeddingTierId, { cost: number; amplop: number; happy: number; titleId: string; titleEn: string }> = {
+          kua: { cost: 5_000_000, amplop: 12_000_000, happy: 12, titleId: 'Akad Sederhana KUA', titleEn: 'Intimate Civil Wedding (KUA)' },
+          family_hall: { cost: 45_000_000, amplop: 55_000_000, happy: 15, titleId: 'Resepsi Keluarga Inti', titleEn: 'Family Reception Hall' },
+          grand_ballroom: { cost: 150_000_000, amplop: 140_000_000, happy: 20, titleId: 'Resepsi Ballroom & Adat', titleEn: 'Grand Hotel Ballroom Wedding' },
+        };
+        const chosenPlan = weddingPlans[weddingTier];
+        const cost = nextStage === 'married' ? chosenPlan.cost : nextStage === 'engaged' ? 4_000_000 : 0;
         if (cur.cash < cost) {
-          get().pushToast(`Biaya prosesi butuh ${formatIdr(cost)}.`, `Ceremony budget requires ${formatIdr(cost)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya prosesi butuh ${formatIdr(cost)}.`, `Insufficient funds — ceremony requires ${formatIdr(cost)}.`, 'warn');
           return;
         }
 
@@ -858,10 +1191,10 @@ export const useLifeStore = create<LifeStoreState>()(
             age: cur.age,
             year: cur.currentYear,
             kind: 'wedding',
-            title: { id: 'Hari Pernikahan · Buku Nikah', en: 'Wedding Day · Official Certificate' },
+            title: { id: `Buku Nikah · ${chosenPlan.titleId}`, en: `Marriage Certificate · ${chosenPlan.titleEn}` },
             subtitle: { id: `${cur.name} & ${partner.name} · ${cur.currentYear}`, en: `${cur.name} & ${partner.name} · ${cur.currentYear}` },
             stampText: 'SAH',
-            detailLines: [{ id: 'Dua keluarga bersatu di meja panjang.', en: 'Two families gathered at one warm table.' }],
+            detailLines: [{ id: `Biaya ${formatIdr(cost)} · Amplop tamu ${formatIdr(chosenPlan.amplop)}.`, en: `Budget ${formatIdr(cost)} · Guest envelopes ${formatIdr(chosenPlan.amplop)}.` }],
           });
         } else if (nextStage === 'dating' || nextStage === 'engaged') {
           keepsakes.push({
@@ -882,7 +1215,7 @@ export const useLifeStore = create<LifeStoreState>()(
                 id: `mg_wed_env_${Date.now()}`,
                 kind: 'bucket_allocator' as const,
                 title: { id: 'Slip Bagi Amplop Nikah', en: 'Wedding Envelope Allocator' },
-                totalAmount: 35_000_000,
+                totalAmount: chosenPlan.amplop,
                 bucketVariant: 'wedding' as const,
               }
             : null;
@@ -890,7 +1223,9 @@ export const useLifeStore = create<LifeStoreState>()(
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - cost,
-          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 12) },
+          ledger: cost > 0 ? appendLedger(cur, -cost, 'family', nextStage === 'married' ? { id: chosenPlan.titleId, en: chosenPlan.titleEn } : { id: 'Biaya Lamaran', en: 'Engagement Ceremony' }) : cur.ledger,
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + (nextStage === 'married' ? chosenPlan.happy : 10)) },
+          secondary: { ...cur.secondary, network: clamp(cur.secondary.network + (weddingTier === 'grand_ballroom' && nextStage === 'married' ? 12 : 4)) },
           keepsakes,
           activeMiniGame: weddingEnvelopeGame ?? cur.activeMiniGame,
           people: cur.people.map((p) =>
@@ -906,7 +1241,7 @@ export const useLifeStore = create<LifeStoreState>()(
                       year: cur.currentYear,
                       text:
                         nextStage === 'married'
-                          ? { id: 'Resmi menikah!', en: 'Officially got married!' }
+                          ? { id: `Resmi menikah (${chosenPlan.titleId})!`, en: `Officially married (${chosenPlan.titleEn})!` }
                           : nextStage === 'engaged'
                           ? { id: 'Bertunangan dengan restu keluarga.', en: 'Got engaged with family blessings.' }
                           : { id: 'Resmi mulai berpacaran.', en: 'Started dating officially.' },
@@ -918,12 +1253,84 @@ export const useLifeStore = create<LifeStoreState>()(
           ),
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
+      },
+
+      breakupOrDivorcePartner: () => {
+        const cur = get().life;
+        if (!cur) return;
+        const partner = cur.people.find((p) => p.role === 'partner' && p.alive);
+        if (!partner) return;
+        const wasMarried = partner.relationshipStage === 'married';
+        const settlement = wasMarried ? Math.round(Math.max(0, cur.cash) * 0.25) : 0;
+        soundEngine.playWrong();
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - settlement,
+          ledger: settlement > 0 ? appendLedger(cur, -settlement, 'family', { id: `Pembagian Harta Gono-Gini (${partner.name})`, en: `Divorce Settlement (${partner.name})` }) : cur.ledger,
+          primary: {
+            ...cur.primary,
+            happiness: clamp(cur.primary.happiness - 14),
+            stress: clamp(cur.primary.stress + 12),
+          },
+          people: cur.people.map((p) =>
+            p.id === partner.id
+              ? {
+                  ...p,
+                  role: 'friend',
+                  relationshipStage: undefined,
+                  isExPartner: true,
+                  bond: clamp(p.bond - 35),
+                  expression: 'sad',
+                  memories: [
+                    {
+                      age: cur.age,
+                      year: cur.currentYear,
+                      text: wasMarried
+                        ? { id: 'Memutuskan berpisah baik-baik setelah menempuh jalan panjang.', en: 'Parted ways after divorce.' }
+                        : { id: 'Mengakhiri hubungan pacaran dan melanjutkan jalan masing-masing.', en: 'Ended the relationship and moved forward.' },
+                    },
+                    ...p.memories,
+                  ],
+                }
+              : p
+          ),
+          diary: [
+            {
+              id: `d_split_${Date.now()}`,
+              age: cur.age,
+              year: cur.currentYear,
+              category: 'people',
+              title: wasMarried
+                ? { id: `Berpisah dari ${partner.name}`, en: `Divorced from ${partner.name}` }
+                : { id: `Putus dengan ${partner.name}`, en: `Broke Up With ${partner.name}` },
+              body: wasMarried
+                ? { id: `Harta bersama dibagi adil (${formatIdr(settlement)}). Kamu memulai babak baru.`, en: `Assets settled fairly (${formatIdr(settlement)}). A quieter new chapter begins.` }
+                : { id: 'Tidak semua pertemuan harus berakhir selamanya. Kamu memberi ruang untuk pulih.', en: 'Not every chapter lasts forever. You make space to heal.' },
+            },
+            ...cur.diary,
+          ],
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
+        });
+        get().pushToast(
+          wasMarried ? `Resmi bercerai dari ${partner.name}.` : `Hubungan dengan ${partner.name} berakhir.`,
+          wasMarried ? `Divorced from ${partner.name}.` : `Relationship with ${partner.name} ended.`,
+          'info'
+        );
       },
 
       haveChildWithPartner: () => {
         const cur = get().life;
-        if (!cur) return;
+        if (!cur || cur.age < AGE_GATES.PARENTHOOD_MIN) return;
         const partner = cur.people.find((p) => p.role === 'partner' && p.alive && p.relationshipStage === 'married');
         if (!partner) {
           get().pushToast('Menikah dulu untuk menyambut buah hati.', 'Get married first to welcome a child.', 'info');
@@ -953,6 +1360,9 @@ export const useLifeStore = create<LifeStoreState>()(
           occupation: { id: 'Balita', en: 'Toddler' },
           monthlyIncome: 0,
           interactedCountThisYear: 0,
+          childParentingStyle: 'balanced',
+          childGrades: 80,
+          childEmergingTraits: [],
           memories: [{ age: cur.age, year: cur.currentYear, text: { id: `Lahir di tahun ${cur.currentYear} disambut tangis bahagia.`, en: `Born in ${cur.currentYear} to tears of joy.` } }],
         };
         const updated: LifeState = {
@@ -966,29 +1376,56 @@ export const useLifeStore = create<LifeStoreState>()(
               year: cur.currentYear,
               category: 'milestone',
               title: { id: `Selamat Datang ke Dunia, ${childName}!`, en: `Welcome to the World, ${childName}!` },
-              body: { id: 'Kini kamu punya penerus untuk melanjutkan cerita di Generasi berikutnya.', en: 'You now have an heir who can carry your legacy into the next generation.' },
+              body: { id: 'Pola asuhmu kelak membentuk sifat & kekuatan penerus Generasi berikutnya.', en: 'How you raise them will directly shape your Gen 2 Heir’s stats & traits.' },
             },
             ...cur.diary,
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`${childName} lahir sehat!`, `${childName} was born healthy!`, 'success');
+      },
+
+      setChildParentingStyle: (childId, style) => {
+        const cur = get().life;
+        if (!cur) return;
+        const target = cur.people.find((p) => p.id === childId && p.role === 'child' && p.alive);
+        if (!target) return;
+        soundEngine.playClick();
+        const nextLife: LifeState = {
+          ...cur,
+          people: cur.people.map((p) =>
+            p.id === childId ? { ...p, childParentingStyle: style } : p
+          ),
+        };
+        set({ life: nextLife, saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife) });
+        get().pushToast(`Pola asuh ${target.name} diperbarui!`, `Updated parenting style for ${target.name}!`, 'info');
       },
 
       adoptPet: (kind, petName) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.PET_ADOPT_MIN) {
+          get().pushToast(`Adopsi hewan terbuka di Usia ${AGE_GATES.PET_ADOPT_MIN}.`, `Pet adoption unlocks at Age ${AGE_GATES.PET_ADOPT_MIN}.`, 'warn');
+          return;
+        }
         const def = PETS_CATALOG.find((p) => p.kind === kind);
         if (!def) return;
         if (cur.cash < def.adoptFee) {
-          get().pushToast(`Biaya adopsi ${formatIdr(def.adoptFee)}.`, `Adoption fee is ${formatIdr(def.adoptFee)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya adopsi ${formatIdr(def.adoptFee)}.`, `Insufficient funds — adoption fee is ${formatIdr(def.adoptFee)}.`, 'warn');
           return;
         }
         soundEngine.playCorrect();
+        const finalName = petName.trim() || (kind === 'dog' ? 'Boby' : 'Mochi');
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - def.adoptFee,
+          ledger: appendLedger(cur, -def.adoptFee, 'purchase', { id: `Adopsi Peliharaan: ${finalName}`, en: `Adopted Pet: ${finalName}` }),
           primary: {
             ...cur.primary,
             happiness: clamp(cur.primary.happiness + def.happinessGain),
@@ -999,7 +1436,7 @@ export const useLifeStore = create<LifeStoreState>()(
             {
               id: `pet_${Date.now()}`,
               kind,
-              name: petName.trim() || (kind === 'dog' ? 'Boby' : 'Mochi'),
+              name: finalName,
               adoptedAge: cur.age,
               monthlyCost: def.monthlyCost,
               alive: true,
@@ -1007,20 +1444,43 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
-        get().pushToast(`Berhasil mengadopsi ${petName || def.name.id}!`, `Adopted ${petName || def.name.en}!`, 'success');
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
+        get().pushToast(`Berhasil mengadopsi ${finalName}!`, `Adopted ${finalName}!`, 'success');
       },
 
       // --- TAB 4: WORK ---
       applyForJob: (trackId) => {
         const cur = get().life;
-        if (!cur || cur.age < 17) return;
+        if (!cur) return;
+        if (cur.age < AGE_GATES.CAREER_MIN) {
+          get().pushToast('Karier penuh waktu terbuka di Usia 18.', 'Full-time careers unlock at Age 18.', 'warn');
+          return;
+        }
         const track = CAREER_TRACKS.find((c) => c.id === trackId);
         if (!track) return;
 
         const tierOrder = { none: 0, sd: 1, smp: 2, sma: 3, s1: 4, s2: 5 };
         if (tierOrder[cur.education.tier] < tierOrder[track.requiresDegree]) {
           get().pushToast(`Butuh pendidikan minimal ${track.requiresDegree.toUpperCase()}.`, `Requires at least ${track.requiresDegree.toUpperCase()} degree.`, 'warn');
+          return;
+        }
+        const majorCheck = checkCareerMajorMatch(cur, track.id);
+        if (!majorCheck.ok && majorCheck.requiredMajorLabel) {
+          get().pushToast(
+            `Profesi spesialis ini wajib lulusan ${majorCheck.requiredMajorLabel.id}.`,
+            `This specialist track requires a ${majorCheck.requiredMajorLabel.en} degree.`,
+            'warn'
+          );
+          return;
+        }
+        const extraCheck = checkCareerExtraPrereq(cur, track.id);
+        if (!extraCheck.ok && extraCheck.reason) {
+          get().pushToast(extraCheck.reason.id, extraCheck.reason.en, 'warn');
           return;
         }
         if (track.minEnglish && cur.secondary.english < track.minEnglish) {
@@ -1223,14 +1683,18 @@ export const useLifeStore = create<LifeStoreState>()(
       runSideHustle: (hustleId) => {
         const cur = get().life;
         if (!cur) return;
+        const def = SIDE_HUSTLES.find((h) => h.id === hustleId);
+        if (!def) return;
+        if (cur.age < def.minAge) {
+          get().pushToast(`Terbuka di Usia ${def.minAge}.`, `Unlocks at Age ${def.minAge}.`, 'warn');
+          return;
+        }
         if (cur.sideHustleRoundsThisYear >= 10) {
           get().pushToast('Maksimal 10 ronde usaha sampingan per tahun.', 'Max 10 side-hustle rounds per year.', 'info');
           return;
         }
-        const def = SIDE_HUSTLES.find((h) => h.id === hustleId);
-        if (!def) return;
         if (cur.cash < def.capitalPerRound) {
-          get().pushToast(`Modal per ronde ${formatIdr(def.capitalPerRound)}.`, `Round capital requires ${formatIdr(def.capitalPerRound)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — modal per ronde ${formatIdr(def.capitalPerRound)}.`, `Insufficient funds — round capital requires ${formatIdr(def.capitalPerRound)}.`, 'warn');
           return;
         }
         const hasLaptop = cur.gadgets.some((g) => g.kind === 'laptop');
@@ -1240,14 +1704,18 @@ export const useLifeStore = create<LifeStoreState>()(
         const net = payout - def.capitalPerRound;
         soundEngine.playCoin();
 
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash + net,
+          ledger: appendLedger(cur, net, 'income', def.name),
+          sideHustleRoundsThisYear: cur.sideHustleRoundsThisYear + 1,
+          skills: addSkillXp(cur.skills, def.skillBoost, 14),
+          primary: { ...cur.primary, stress: clamp(cur.primary.stress + def.stressCost) },
+        };
         set({
-          life: {
-            ...cur,
-            cash: cur.cash + net,
-            sideHustleRoundsThisYear: cur.sideHustleRoundsThisYear + 1,
-            skills: addSkillXp(cur.skills, def.skillBoost, 14),
-            primary: { ...cur.primary, stress: clamp(cur.primary.stress + def.stressCost) },
-          },
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`Untung bersih ${formatIdr(net)} dari ${def.name.id}!`, `Net profit ${formatIdr(net)} from ${def.name.en}!`, 'success');
       },
@@ -1255,6 +1723,10 @@ export const useLifeStore = create<LifeStoreState>()(
       startIndependentBusiness: (businessId) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.BUSINESS_MIN) {
+          get().pushToast('Usaha mandiri & startup terbuka di Usia 18.', 'Independent businesses unlock at Age 18.', 'warn');
+          return;
+        }
         const def = INDEPENDENT_BUSINESSES.find((b) => b.id === businessId);
         if (!def) return;
         if (cur.businesses.some((b) => b.businessId === businessId)) {
@@ -1270,13 +1742,15 @@ export const useLifeStore = create<LifeStoreState>()(
           return;
         }
         if (cur.cash < def.startupCapital) {
-          get().pushToast(`Modal awal ${formatIdr(def.startupCapital)}.`, `Startup capital is ${formatIdr(def.startupCapital)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — modal awal ${formatIdr(def.startupCapital)}.`, `Insufficient funds — startup capital is ${formatIdr(def.startupCapital)}.`, 'warn');
           return;
         }
         soundEngine.playMemoryUnlock();
+        const annualProfit = Math.max(12_000_000, (def.baseMonthlyRevenue - def.baseMonthlyExpense) * 12);
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - def.startupCapital,
+          ledger: appendLedger(cur, -def.startupCapital, 'business', { id: `Modal Usaha: ${def.name.id}`, en: `Startup Capital: ${def.name.en}` }),
           businesses: [
             ...cur.businesses,
             {
@@ -1287,6 +1761,10 @@ export const useLifeStore = create<LifeStoreState>()(
               monthlyRevenue: def.baseMonthlyRevenue,
               monthlyExpense: def.baseMonthlyExpense,
               level: 1,
+              reputation: 68,
+              employees: 2,
+              valuation: Math.round(annualProfit * 3.2),
+              upgradedThisYear: false,
             },
           ],
           skills: addSkillXp(cur.skills, 'business', 45),
@@ -1303,20 +1781,121 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`${def.name.id} resmi beroperasi!`, `${def.name.en} is now open!`, 'success');
+      },
+
+      upgradeBusiness: (businessId) => {
+        const cur = get().life;
+        if (!cur || cur.age < AGE_GATES.BUSINESS_MIN) return;
+        const biz = cur.businesses.find((b) => b.id === businessId);
+        if (!biz) return;
+        if (biz.level >= 5) {
+          get().pushToast('Usaha sudah mencapai skala maksimal (Lv 5)!', 'Business already reached max scale (Lv 5)!', 'info');
+          return;
+        }
+        if (biz.upgradedThisYear) {
+          get().pushToast('Ekspansi usaha maksimal 1× per tahun.', 'Max 1 expansion upgrade per year.', 'info');
+          return;
+        }
+        const cost = Math.round(18_000_000 * biz.level);
+        if (cur.cash < cost) {
+          get().pushToast(`Saldo tidak cukup — biaya ekspansi ${formatIdr(cost)}.`, `Insufficient funds — expansion costs ${formatIdr(cost)}.`, 'warn');
+          return;
+        }
+        soundEngine.playMemoryUnlock();
+        const nextLevel = biz.level + 1;
+        const nextRev = Math.round(biz.monthlyRevenue * 1.42);
+        const nextExp = Math.round(biz.monthlyExpense * 1.26);
+        const nextEmp = (biz.employees ?? 2) + 3;
+        const nextRep = clamp((biz.reputation ?? 68) + 7);
+        const annualProfit = Math.max(15_000_000, (nextRev - nextExp) * 12);
+        const nextVal = Math.round(annualProfit * (2.8 + nextLevel * 0.85));
+
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - cost,
+          ledger: appendLedger(cur, -cost, 'business', { id: `Ekspansi ${biz.name.id} ke Lv ${nextLevel}`, en: `Expanded ${biz.name.en} to Lv ${nextLevel}` }),
+          businesses: cur.businesses.map((b) =>
+            b.id === businessId
+              ? {
+                  ...b,
+                  level: nextLevel,
+                  monthlyRevenue: nextRev,
+                  monthlyExpense: nextExp,
+                  employees: nextEmp,
+                  reputation: nextRep,
+                  valuation: nextVal,
+                  upgradedThisYear: true,
+                }
+              : b
+          ),
+          skills: addSkillXp(cur.skills, 'business', 40),
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
+        });
+        get().pushToast(`${biz.name.id} naik ke Lv ${nextLevel} (${nextEmp} tim)!`, `${biz.name.en} expanded to Lv ${nextLevel} (${nextEmp} staff)!`, 'success');
+      },
+
+      sellBusiness: (businessId) => {
+        const cur = get().life;
+        if (!cur || cur.age < AGE_GATES.BUSINESS_MIN) return;
+        const biz = cur.businesses.find((b) => b.id === businessId);
+        if (!biz) return;
+        const annualProfit = Math.max(10_000_000, (biz.monthlyRevenue - biz.monthlyExpense) * 12);
+        const exitPrice = biz.valuation ?? Math.round(annualProfit * (2.6 + biz.level * 0.75));
+        soundEngine.playMemoryUnlock();
+        const updated: LifeState = {
+          ...cur,
+          cash: cur.cash + exitPrice,
+          ledger: appendLedger(cur, exitPrice, 'business', { id: `Jual / Exit ${biz.name.id}`, en: `Sold / Exited ${biz.name.en}` }),
+          businesses: cur.businesses.filter((b) => b.id !== businessId),
+          flags: { ...cur.flags, achieved_business_exit: true },
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 12), stress: clamp(cur.primary.stress - 10) },
+          diary: [
+            {
+              id: `d_exit_${Date.now()}`,
+              age: cur.age,
+              year: cur.currentYear,
+              category: 'milestone',
+              title: { id: `Akuisisi / Exit: ${biz.name.id}`, en: `Business Exit: ${biz.name.en}` },
+              body: { id: `Usaha dilepas dengan valuasi tunai ${formatIdr(exitPrice)}.`, en: `Business exited for ${formatIdr(exitPrice)} in cash.` },
+            },
+            ...cur.diary,
+          ],
+        };
+        const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
+        get().pushToast(`Exit ${biz.name.id} cair ${formatIdr(exitPrice)}!`, `Exited ${biz.name.en} for ${formatIdr(exitPrice)}!`, 'success');
       },
 
       attemptShadyShortcut: (shortcutId) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.SHADY_MIN) {
+          get().pushToast('Terbuka di Usia 18.', 'Unlocks at Age 18.', 'warn');
+          return;
+        }
         if (cur.shadyShortcutDoneThisYear) {
           get().pushToast('Sudah mencoba jalur pintas tahun ini.', 'Already attempted a shortcut this year.', 'info');
           return;
         }
         const def = SHADY_SHORTCUTS.find((s) => s.id === shortcutId);
         if (!def) return;
-        if (cur.age < def.minAge || (def.maxAge && cur.age > def.maxAge)) {
+        if (cur.age < Math.max(AGE_GATES.SHADY_MIN, def.minAge) || (def.maxAge && cur.age > def.maxAge)) {
           get().pushToast('Usiamu tidak memenuhi syarat jalur ini.', 'Age does not qualify for this shortcut.', 'warn');
           return;
         }
@@ -1331,65 +1910,103 @@ export const useLifeStore = create<LifeStoreState>()(
         if (!caught) {
           const gain = Math.round(def.minPayout + r() * (def.maxPayout - def.minPayout));
           soundEngine.playCoin();
+          const nextLife: LifeState = {
+            ...cur,
+            cash: cur.cash + gain,
+            ledger: appendLedger(cur, gain, 'income', { id: `Jalur Pintas: ${def.name.id}`, en: `Shortcut: ${def.name.en}` }),
+            shadyShortcutDoneThisYear: true,
+            primary: { ...cur.primary, stress: clamp(cur.primary.stress + 6) },
+            statsTracker: { ...cur.statsTracker, shortcutAttempts: cur.statsTracker.shortcutAttempts + 1 },
+            diary: [
+              {
+                id: `d_shady_ok_${Date.now()}`,
+                age: cur.age,
+                year: cur.currentYear,
+                category: 'money',
+                title: { id: `Struk Jalur Pintas: ${def.name.id}`, en: `Shortcut Payout: ${def.name.en}` },
+                body: { id: `Lolos tanpa jejak dan membawa pulang untung bersih +${formatIdr(gain)}.`, en: `Slipped past detection and netted +${formatIdr(gain)}.` },
+              },
+              ...cur.diary,
+            ],
+          };
           set({
-            life: {
-              ...cur,
-              cash: cur.cash + gain,
-              shadyShortcutDoneThisYear: true,
-              primary: { ...cur.primary, stress: clamp(cur.primary.stress + 6) },
-              statsTracker: { ...cur.statsTracker, shortcutAttempts: cur.statsTracker.shortcutAttempts + 1 },
-              diary: [
-                {
-                  id: `d_shady_ok_${Date.now()}`,
-                  age: cur.age,
-                  year: cur.currentYear,
-                  category: 'money',
-                  title: { id: `Struk Jalur Pintas: ${def.name.id}`, en: `Shortcut Payout: ${def.name.en}` },
-                  body: { id: `Lolos tanpa jejak dan membawa pulang untung bersih +${formatIdr(gain)}.`, en: `Slipped past detection and netted +${formatIdr(gain)}.` },
-                },
-                ...cur.diary,
-              ],
-            },
+            life: nextLife,
+            saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+            floatingDeltas: diffFloatingDeltas(cur, nextLife),
           });
           get().pushToast(`Struk +${formatIdr(gain)}! Lolos kali ini…`, `Netted +${formatIdr(gain)}! Escaped cleanly this time…`, 'warn');
         } else {
           const fine = Math.round(def.minPayout * 1.4);
           soundEngine.playWrong();
+          const deducted = Math.min(cur.cash, fine);
+          const nextLife: LifeState = {
+            ...cur,
+            cash: Math.max(0, cur.cash - fine),
+            ledger: deducted > 0 ? appendLedger(cur, -deducted, 'debt', { id: `Denda Hukum: ${def.name.id}`, en: `Legal Fine: ${def.name.en}` }) : cur.ledger,
+            job: shortcutId === 'insider_tip' || cur.job?.isPns ? null : cur.job,
+            criminalRecordSkck: true,
+            shadyShortcutDoneThisYear: true,
+            primary: { ...cur.primary, stress: clamp(cur.primary.stress + 18), happiness: clamp(cur.primary.happiness - 14) },
+            statsTracker: { ...cur.statsTracker, shortcutAttempts: cur.statsTracker.shortcutAttempts + 1 },
+            diary: [
+              {
+                id: `d_shady_fail_${Date.now()}`,
+                age: cur.age,
+                year: cur.currentYear,
+                category: 'warning',
+                title: { id: `TERTANGKAP · ${def.name.id}`, en: `CAUGHT · ${def.name.en}` },
+                body: { id: `Didenda ${formatIdr(fine)} dan catatan SKCK tercoreng.`, en: `Fined ${formatIdr(fine)} with a permanent record mark.` },
+              },
+              ...cur.diary,
+            ],
+          };
           set({
-            life: {
-              ...cur,
-              cash: Math.max(0, cur.cash - fine),
-              job: shortcutId === 'insider_tip' || cur.job?.isPns ? null : cur.job,
-              criminalRecordSkck: true,
-              shadyShortcutDoneThisYear: true,
-              primary: { ...cur.primary, stress: clamp(cur.primary.stress + 18), happiness: clamp(cur.primary.happiness - 14) },
-              statsTracker: { ...cur.statsTracker, shortcutAttempts: cur.statsTracker.shortcutAttempts + 1 },
-              diary: [
-                {
-                  id: `d_shady_fail_${Date.now()}`,
-                  age: cur.age,
-                  year: cur.currentYear,
-                  category: 'warning',
-                  title: { id: `TERTANGKAP · ${def.name.id}`, en: `CAUGHT · ${def.name.en}` },
-                  body: { id: `Didenda ${formatIdr(fine)} dan catatan SKCK tercoreng.`, en: `Fined ${formatIdr(fine)} with a permanent record mark.` },
-                },
-                ...cur.diary,
-              ],
-            },
+            life: nextLife,
+            saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+            floatingDeltas: diffFloatingDeltas(cur, nextLife),
           });
           get().pushToast(`TERTANGKAP! Denda ${formatIdr(fine)} & catatan SKCK.`, `CAUGHT! Fined ${formatIdr(fine)} & criminal mark.`, 'warn');
         }
       },
 
       // --- TAB 5: ASSETS ---
+      countPiggyBank: () => {
+        const cur = get().life;
+        if (!cur || cur.age < AGE_GATES.PIGGY_BANK_MIN || cur.age >= AGE_GATES.ADULT_MIN) return;
+        if (cur.piggyBankCountedThisYear) {
+          get().pushToast('Celengan sudah dihitung tahun ini.', 'Already counted your piggy bank this year.', 'info');
+          return;
+        }
+        soundEngine.playCoin();
+        const bonus = cur.age >= 15 ? 250_000 : 120_000;
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash + bonus,
+          piggyBankCountedThisYear: true,
+          ledger: appendLedger(cur, bonus, 'family', { id: 'Koin Kembalian & Bonus Celengan', en: 'Spare Change & Piggy-Bank Bonus' }),
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 4), smarts: clamp(cur.primary.smarts + 2) },
+          secondary: { ...cur.secondary, discipline: clamp(cur.secondary.discipline + 4) },
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
+        });
+        get().pushToast(`Celengan rapi! Dapat bonus koin +${formatIdr(bonus)}.`, `Piggy bank organized! Found +${formatIdr(bonus)}.`, 'success');
+      },
+
       buyInvestment: (instrumentId, amount) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.INVESTMENTS_MIN) {
+          get().pushToast('Investasi saham, reksa dana & kripto terbuka di Usia 18.', 'Investments & trading unlock at Age 18.', 'warn');
+          return;
+        }
         const inst = getInstrumentById(instrumentId);
         if (!inst) return;
         const buyAmt = Math.max(inst.minBuy, Math.round(amount));
         if (cur.cash < buyAmt) {
-          get().pushToast(`Saldo tunai tidak cukup (min ${formatIdr(inst.minBuy)}).`, `Insufficient cash (min ${formatIdr(inst.minBuy)}).`, 'warn');
+          get().pushToast(`Saldo tunai tidak cukup (min ${formatIdr(inst.minBuy)}).`, `Insufficient funds (min ${formatIdr(inst.minBuy)}).`, 'warn');
           return;
         }
         soundEngine.playCoin();
@@ -1397,6 +2014,7 @@ export const useLifeStore = create<LifeStoreState>()(
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - buyAmt,
+          ledger: appendLedger(cur, -buyAmt, 'invest', { id: `Beli ${inst.ticker}`, en: `Buy ${inst.ticker}` }),
           holdings: {
             ...cur.holdings,
             [instrumentId]: {
@@ -1407,15 +2025,21 @@ export const useLifeStore = create<LifeStoreState>()(
           },
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`Beli ${inst.ticker} senilai ${formatIdr(buyAmt)}!`, `Bought ${formatIdr(buyAmt)} of ${inst.ticker}!`, 'success');
       },
 
       sellInvestment: (instrumentId, amount) => {
         const cur = get().life;
-        if (!cur) return;
+        if (!cur || cur.age < AGE_GATES.INVESTMENTS_MIN) return;
         const prevH = cur.holdings[instrumentId];
         if (!prevH || prevH.currentValue <= 0) return;
+        const inst = getInstrumentById(instrumentId);
         const sellAmt = Math.min(prevH.currentValue, Math.round(amount));
         const ratio = sellAmt / prevH.currentValue;
         const nextVal = Math.max(0, prevH.currentValue - sellAmt);
@@ -1425,17 +2049,31 @@ export const useLifeStore = create<LifeStoreState>()(
         else nextHoldings[instrumentId] = { instrumentId, costBasis: nextBasis, currentValue: nextVal };
 
         soundEngine.playCoin();
-        set({ life: { ...cur, cash: cur.cash + sellAmt, holdings: nextHoldings } });
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash + sellAmt,
+          ledger: appendLedger(cur, sellAmt, 'invest', { id: `Jual ${inst?.ticker ?? instrumentId}`, en: `Sell ${inst?.ticker ?? instrumentId}` }),
+          holdings: nextHoldings,
+        };
+        set({
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
+        });
         get().pushToast(`Cairkan ${formatIdr(sellAmt)} ke tabungan!`, `Sold ${formatIdr(sellAmt)} back to cash!`, 'success');
       },
 
       updateAutoInvest: (cfg) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.INVESTMENTS_MIN) {
+          get().pushToast('Auto-Invest terbuka di Usia 18.', 'Auto-Invest unlocks at Age 18.', 'warn');
+          return;
+        }
         soundEngine.playCorrect();
         const updated: LifeState = { ...cur, autoInvest: cfg };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({ life, saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life), allUnlockedStamps });
         get().pushToast('Instruksi pembelian berkala tersimpan!', 'Recurring auto-invest mandate saved!', 'success');
       },
 
@@ -1444,6 +2082,11 @@ export const useLifeStore = create<LifeStoreState>()(
         if (!cur) return;
         const def = VEHICLES_CATALOG.find((v) => v.id === vehicleId);
         if (!def) return;
+        const minAge = def.requiresLicense === 'simC' ? AGE_GATES.MOTORCYCLE_MIN : AGE_GATES.CAR_MIN;
+        if (cur.age < minAge) {
+          get().pushToast(`Kendaraan ini terbuka di Usia ${minAge}.`, `This vehicle unlocks at Age ${minAge}.`, 'warn');
+          return;
+        }
         if (!cur.licenses[def.requiresLicense]) {
           get().pushToast(
             `Wajib punya ${def.requiresLicense === 'simC' ? 'SIM C' : 'SIM A'} dulu!`,
@@ -1453,21 +2096,25 @@ export const useLifeStore = create<LifeStoreState>()(
           return;
         }
         if (cur.cash < def.price) {
-          get().pushToast(`Harga ${formatIdr(def.price)}.`, `Costs ${formatIdr(def.price)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — harga ${formatIdr(def.price)}.`, `Insufficient funds — costs ${formatIdr(def.price)}.`, 'warn');
           return;
         }
         soundEngine.playMemoryUnlock();
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - def.price,
+          ledger: appendLedger(cur, -def.price, 'purchase', { id: `Beli Kendaraan: ${def.name.id}`, en: `Bought Vehicle: ${def.name.en}` }),
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + def.happinessBonus) },
+          secondary: { ...cur.secondary, charm: clamp(cur.secondary.charm + def.charmBonus) },
+          vehicles: [
+            ...cur.vehicles,
+            { id: `veh_${Date.now()}`, vehicleId: def.id, boughtAge: cur.age, boughtYear: cur.currentYear, purchasePrice: def.price },
+          ],
+        };
         set({
-          life: {
-            ...cur,
-            cash: cur.cash - def.price,
-            primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + def.happinessBonus) },
-            secondary: { ...cur.secondary, charm: clamp(cur.secondary.charm + def.charmBonus) },
-            vehicles: [
-              ...cur.vehicles,
-              { id: `veh_${Date.now()}`, vehicleId: def.id, boughtAge: cur.age, boughtYear: cur.currentYear, purchasePrice: def.price },
-            ],
-          },
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`Kunci ${def.name.id} resmi di tanganmu!`, `Keys to ${def.name.en} are yours!`, 'success');
       },
@@ -1475,6 +2122,10 @@ export const useLifeStore = create<LifeStoreState>()(
       buyProperty: (propertyId, mode) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.PROPERTY_MIN) {
+          get().pushToast('Pembelian properti & KPR terbuka di Usia 18.', 'Property & KPR mortgages unlock at Age 18.', 'warn');
+          return;
+        }
         const def = PROPERTIES_CATALOG.find((p) => p.id === propertyId);
         if (!def) return;
         if (def.flppMaxNetWorth && computeNetWorth(cur).total > def.flppMaxNetWorth) {
@@ -1488,16 +2139,37 @@ export const useLifeStore = create<LifeStoreState>()(
         const isKpr = mode === 'kpr' && def.kprEligible;
         const upfront = isKpr ? Math.round(def.price * def.dpPct) : def.price;
         if (cur.cash < upfront) {
-          get().pushToast(`Butuh dana awal ${formatIdr(upfront)}.`, `Requires upfront ${formatIdr(upfront)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — butuh dana awal ${formatIdr(upfront)}.`, `Insufficient funds — requires upfront ${formatIdr(upfront)}.`, 'warn');
           return;
         }
         const loanPrincipal = isKpr ? def.price - upfront : 0;
         const kprMonthly = isKpr ? computeKprMonthly(loanPrincipal, def.kprRateAnnual, def.kprYears) : 0;
 
+        // STRICT KPR BANK UNDERWRITING: must have verifiable monthly income covering installment (DBR <= 45%)
+        if (isKpr) {
+          const slip = computePayslip(cur);
+          const bizMonthly = cur.businesses.reduce((s, b) => s + Math.max(0, b.monthlyRevenue - b.monthlyExpense), 0);
+          const rentMonthly = cur.properties.reduce((s, p) => s + p.rentalMonthlyIncome, 0);
+          const totalMonthlyIn = slip.netMonthly + bizMonthly + rentMonthly + (cur.retired ? cur.pensionMonthly : 0);
+          const minRequiredIncome = Math.round(kprMonthly * 2.2);
+          if (totalMonthlyIn < minRequiredIncome) {
+            get().pushToast(
+              `Pengajuan KPR ditolak bank — butuh penghasilan minimal ${formatIdr(minRequiredIncome)}/bln.`,
+              `Bank declined KPR — requires at least ${formatIdr(minRequiredIncome)}/mo verifiable income.`,
+              'warn'
+            );
+            return;
+          }
+        }
+
         soundEngine.playMemoryUnlock();
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - upfront,
+          ledger: appendLedger(cur, -upfront, 'purchase', {
+            id: isKpr ? `DP KPR ${def.name.id}` : `Beli Tunai ${def.name.id}`,
+            en: isKpr ? `Mortgage DP: ${def.name.en}` : `Bought Cash: ${def.name.en}`,
+          }),
           primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 10) },
           properties: [
             ...cur.properties,
@@ -1529,47 +2201,67 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`${def.name.id} berhasil dimiliki!`, `${def.name.en} acquired!`, 'success');
       },
 
       buyGadget: (kind) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.GADGETS_MIN) {
+          get().pushToast('Pembelian gadget pribadi terbuka di Usia 15.', 'Personal gadgets unlock at Age 15.', 'warn');
+          return;
+        }
         const def = GADGETS_CATALOG.find((g) => g.kind === kind);
         if (!def) return;
         if (cur.cash < def.price) {
-          get().pushToast(`Harga ${formatIdr(def.price)}.`, `Price is ${formatIdr(def.price)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — harga ${formatIdr(def.price)}.`, `Insufficient funds — price is ${formatIdr(def.price)}.`, 'warn');
           return;
         }
         soundEngine.playCoin();
         const others = cur.gadgets.filter((g) => g.kind !== kind);
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - def.price,
+          ledger: appendLedger(cur, -def.price, 'purchase', def.name),
+          primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 3) },
+          gadgets: [...others, { kind, boughtAge: cur.age, expiresAge: cur.age + def.durationYears }],
+        };
         set({
-          life: {
-            ...cur,
-            cash: cur.cash - def.price,
-            primary: { ...cur.primary, happiness: clamp(cur.primary.happiness + 3) },
-            gadgets: [...others, { kind, boughtAge: cur.age, expiresAge: cur.age + def.durationYears }],
-          },
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`${def.name.id} aktif untuk ${def.durationYears} tahun!`, `${def.name.en} active for ${def.durationYears} yrs!`, 'success');
       },
 
       repayDebt: (kind, amount) => {
         const cur = get().life;
-        if (!cur) return;
+        if (!cur || cur.age < AGE_GATES.LOANS_MIN) return;
         const owed = kind === 'pinjol' ? cur.pinjolDebt : cur.paylaterDebt;
         const pay = Math.min(owed, cur.cash, Math.round(amount));
-        if (pay <= 0) return;
+        if (pay <= 0) {
+          get().pushToast('Saldo tunai tidak cukup untuk melunasi utang.', 'Insufficient cash to repay debt.', 'warn');
+          return;
+        }
         soundEngine.playCorrect();
+        const nextLife: LifeState = {
+          ...cur,
+          cash: cur.cash - pay,
+          ledger: appendLedger(cur, -pay, 'debt', { id: kind === 'pinjol' ? 'Pelunasan Pinjol' : 'Pelunasan Paylater', en: kind === 'pinjol' ? 'Pinjol Repayment' : 'Paylater Repayment' }),
+          pinjolDebt: kind === 'pinjol' ? cur.pinjolDebt - pay : cur.pinjolDebt,
+          paylaterDebt: kind === 'paylater' ? cur.paylaterDebt - pay : cur.paylaterDebt,
+          primary: { ...cur.primary, stress: clamp(cur.primary.stress - 5) },
+        };
         set({
-          life: {
-            ...cur,
-            cash: cur.cash - pay,
-            pinjolDebt: kind === 'pinjol' ? cur.pinjolDebt - pay : cur.pinjolDebt,
-            paylaterDebt: kind === 'paylater' ? cur.paylaterDebt - pay : cur.paylaterDebt,
-            primary: { ...cur.primary, stress: clamp(cur.primary.stress - 5) },
-          },
+          life: nextLife,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, nextLife),
+          floatingDeltas: diffFloatingDeltas(cur, nextLife),
         });
         get().pushToast(`Utang terbayar ${formatIdr(pay)}!`, `Repaid ${formatIdr(pay)} of debt!`, 'success');
       },
@@ -1578,16 +2270,21 @@ export const useLifeStore = create<LifeStoreState>()(
       moveToCity: (cityId) => {
         const cur = get().life;
         if (!cur || (cur.cityId === cityId && !cur.countryId)) return;
+        if (cur.age < AGE_GATES.ADULT_MIN) {
+          get().pushToast('Pindah kota mandiri terbuka di Usia 18.', 'Independent city relocation unlocks at Age 18.', 'warn');
+          return;
+        }
         const moveFee = 3_500_000;
-        if (cur.cash < moveFee && cur.age >= 18) {
-          get().pushToast(`Biaya pindah kota ${formatIdr(moveFee)}.`, `City relocation costs ${formatIdr(moveFee)}.`, 'warn');
+        if (cur.cash < moveFee) {
+          get().pushToast(`Saldo tidak cukup — biaya pindah kota ${formatIdr(moveFee)}.`, `Insufficient funds — city relocation costs ${formatIdr(moveFee)}.`, 'warn');
           return;
         }
         const city = getCityById(cityId);
         soundEngine.playCardSlide();
         const updated: LifeState = {
           ...cur,
-          cash: cur.age >= 18 ? cur.cash - moveFee : cur.cash,
+          cash: cur.cash - moveFee,
+          ledger: appendLedger(cur, -moveFee, 'purchase', { id: `Pindah Kota ke ${city.name}`, en: `Relocated to ${city.name}` }),
           cityId,
           countryId: null,
           flags: { ...cur.flags, moved_city: true },
@@ -1604,13 +2301,23 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps, shortcutModal: null });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          shortcutModal: null,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`Selamat datang di ${city.name}!`, `Welcome to ${city.name}!`, 'success');
       },
 
       moveToCountry: (countryId) => {
         const cur = get().life;
         if (!cur) return;
+        if (cur.age < AGE_GATES.ADULT_MIN) {
+          get().pushToast('Merantau luar negeri terbuka di Usia 18.', 'Moving abroad unlocks at Age 18.', 'warn');
+          return;
+        }
         const c = getCountryById(countryId);
         if (!c) return;
         if (cur.secondary.english < c.minEnglish) {
@@ -1618,13 +2325,14 @@ export const useLifeStore = create<LifeStoreState>()(
           return;
         }
         if (cur.cash < c.moveCost) {
-          get().pushToast(`Biaya visa & tiket butuh ${formatIdr(c.moveCost)}.`, `Visa & flight require ${formatIdr(c.moveCost)}.`, 'warn');
+          get().pushToast(`Saldo tidak cukup — biaya visa & tiket butuh ${formatIdr(c.moveCost)}.`, `Insufficient funds — visa & flight require ${formatIdr(c.moveCost)}.`, 'warn');
           return;
         }
         soundEngine.playMemoryUnlock();
         const updated: LifeState = {
           ...cur,
           cash: cur.cash - c.moveCost,
+          ledger: appendLedger(cur, -c.moveCost, 'purchase', { id: `Merantau ke ${c.name.id}`, en: `Moved Abroad to ${c.name.en}` }),
           countryId,
           flags: { ...cur.flags, lived_abroad: true },
           job: cur.job
@@ -1647,7 +2355,13 @@ export const useLifeStore = create<LifeStoreState>()(
           ],
         };
         const { life, allUnlockedStamps } = finalizeStamps(updated, get().allUnlockedStamps);
-        set({ life, allUnlockedStamps, shortcutModal: null });
+        set({
+          life,
+          saveSlots: syncSaveSlots(get().saveSlots, get().activeSlotId, life),
+          allUnlockedStamps,
+          shortcutModal: null,
+          floatingDeltas: diffFloatingDeltas(cur, life),
+        });
         get().pushToast(`Resmi tinggal di ${c.name.id}!`, `Now living in ${c.name.en}!`, 'success');
       },
     }),
@@ -1656,6 +2370,8 @@ export const useLifeStore = create<LifeStoreState>()(
       storage: createJSONStorage(() => safeStorage),
       partialize: (s) => ({
         life: s.life,
+        activeSlotId: s.activeSlotId,
+        saveSlots: s.saveSlots,
         archivedLives: s.archivedLives,
         allUnlockedStamps: s.allUnlockedStamps,
         totalLivesStarted: s.totalLivesStarted,
@@ -1663,3 +2379,4 @@ export const useLifeStore = create<LifeStoreState>()(
     }
   )
 );
+

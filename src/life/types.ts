@@ -104,6 +104,8 @@ export type InsuranceTier = 'none' | 'bpjs' | 'private';
 
 export type PersonRole = 'parent' | 'sibling' | 'partner' | 'child' | 'friend' | 'coworker';
 export type RelationshipStage = 'crush' | 'dating' | 'engaged' | 'married';
+export type ParentingStyle = 'warm' | 'strict' | 'balanced' | 'absent';
+export type WeddingTierId = 'kua' | 'family_hall' | 'grand_ballroom';
 
 export interface PersonMemory {
   age: number;
@@ -131,6 +133,11 @@ export interface LifePerson {
   interactedCountThisYear: number;
   memories: PersonMemory[];
   isPlayerDeceasedParent?: boolean;
+  isExPartner?: boolean;
+  // Active parenting fields (for role === 'child', directly shapes Gen 2 Heir)
+  childParentingStyle?: ParentingStyle;
+  childGrades?: number; // 0-100
+  childEmergingTraits?: TraitId[];
 }
 
 export type PetKind = 'stray_cat' | 'breed_cat' | 'dog';
@@ -184,6 +191,10 @@ export interface OwnedBusiness {
   monthlyRevenue: number;
   monthlyExpense: number;
   level: number;
+  reputation?: number; // 0-100
+  employees?: number;
+  valuation?: number; // IDR exit buyout valuation
+  upgradedThisYear?: boolean;
 }
 
 export type RiskTier = 'low' | 'medium' | 'high' | 'very_high';
@@ -309,6 +320,75 @@ export interface YearlyChecklistItem {
   done: boolean;
 }
 
+export interface FinancialLedgerEntry {
+  id: string;
+  age: number;
+  year: number;
+  amount: number; // positive = income, negative = expense
+  category: 'income' | 'living' | 'purchase' | 'invest' | 'education' | 'health' | 'family' | 'business' | 'debt';
+  label: LocalizedText;
+}
+
+export interface FloatingDeltaItem {
+  id: string;
+  label: string;
+  tone: 'positive' | 'negative' | 'money_pos' | 'money_neg' | 'neutral';
+}
+
+export interface DynastyAncestorRecord {
+  lifeId: string;
+  generation: number;
+  name: string;
+  degreeSuffix: string;
+  gender: LifeGender;
+  birthYear: number;
+  deathYear: number;
+  deathAge: number;
+  cityId: string;
+  avatar: AvatarConfig;
+  peakCareerTitle: LocalizedText;
+  finalNetWorth: number;
+  archetypeTitle: LocalizedText;
+  inheritedByName?: string;
+  passedTraits: TraitId[];
+}
+
+export interface LifeSaveSlot {
+  slotId: 1 | 2 | 3;
+  savedAt: string;
+  life: LifeState;
+}
+
+export interface DailyLeaderboardEntry {
+  id: string;
+  challengeDate: string;
+  playerName: string;
+  archetypeTitle: string;
+  deathAge: number;
+  finalNetWorth: number;
+  happiness: number;
+  stampsCount: number;
+  score: number;
+  cityId: string;
+  createdAt: string;
+}
+
+export interface SharedLifeSummary {
+  v: 1;
+  name: string;
+  birthYear: number;
+  deathYear: number;
+  deathAge: number;
+  cityId: string;
+  career: string;
+  archetype: string;
+  netWorth: number;
+  stamps: number;
+  generation: number;
+  pillars: [number, number, number, number];
+  curve: number[];
+}
+
 export interface EventChoice {
   id: string;
   label: LocalizedText;
@@ -317,6 +397,7 @@ export interface EventChoice {
   requiredSkill?: { skill: SkillKey; level: number };
   requiredAttr?: { attr: keyof SecondaryAttributes; min: number };
   requiredTrait?: TraitId;
+  requiredOrigin?: OriginId;
   costCash?: number;
   isReflectiveTrigger?: boolean;
   isPinjol?: boolean;
@@ -337,6 +418,18 @@ export interface EventChoice {
     grantCert?: CertificateId;
     grantStamp?: string;
     triggerMiniGame?: MiniGameRequest;
+    businessUpdate?: {
+      businessId: string;
+      revenueMult?: number;
+      reputationDelta?: number;
+      exitSellPrice?: number;
+    };
+    childUpdate?: {
+      childId: string;
+      gradesDelta?: number;
+      parentingStyle?: ParentingStyle;
+      addTrait?: TraitId;
+    };
     outcomeText: LocalizedText;
     diaryTitle?: LocalizedText;
     memoryNote?: LocalizedText;
@@ -473,6 +566,8 @@ export interface LifeState {
   runNumber: number;
   generation: number;
   ancestorNames: string[];
+  dynastyLineage?: DynastyAncestorRecord[];
+  dailySeed?: string;
   name: string;
   gender: LifeGender;
   birthYear: number;
@@ -503,6 +598,7 @@ export interface LifeState {
   usedPinjolEver: boolean;
   pinjolAge?: number;
   criminalRecordSkck: boolean;
+  ledger?: FinancialLedgerEntry[];
 
   education: EducationState;
   schedule: WeeklySchedule;
@@ -513,6 +609,8 @@ export interface LifeState {
   sportDoneThisYear: boolean;
   lifestyleDoneThisYear: boolean;
   retirementActivityDoneThisYear: boolean;
+  toddlerActivityDoneThisYear?: boolean;
+  piggyBankCountedThisYear?: boolean;
   sideHustleRoundsThisYear: number;
   shadyShortcutDoneThisYear: boolean;
   temuSapaLeftThisYear: number;
@@ -539,6 +637,7 @@ export interface LifeState {
   pets: OwnedPet[];
 
   flags: Record<string, boolean | number | string>;
+  seenEventIds?: string[];
   stamps: string[];
   keepsakes: KeepsakeDocument[];
   diary: DiaryEntry[];

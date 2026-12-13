@@ -1,10 +1,12 @@
-import { AvatarConfig, LocalizedText } from '@/types/story';
+import { AvatarConfig, LocalizedText, TraitId } from '@/types/story';
 import {
   AutoInvestProfile,
   ArchivedLifeSummary,
   CertificateId,
   DiaryEntry,
+  DynastyAncestorRecord,
   EventChoice,
+  FinancialLedgerEntry,
   KeepsakeDocument,
   LifeCheckpoint,
   LifeEventModalData,
@@ -140,8 +142,9 @@ export function computePayslip(state: LifeState): PayslipBreakdown {
     return s + (def?.monthlyUpkeep ?? 0);
   }, 0);
   const insuranceDef = INSURANCE_TIERS.find((t) => t.id === state.insurance);
+  const insuranceMonthly = state.age < 18 ? 0 : (insuranceDef?.monthlyCost ?? 0);
   const petMonthly = state.pets.filter((p) => p.alive).reduce((s, p) => s + p.monthlyCost, 0);
-  const insuranceAndPetCost = (insuranceDef?.monthlyCost ?? 0) + petMonthly + vehicleMonthly;
+  const insuranceAndPetCost = insuranceMonthly + petMonthly + vehicleMonthly;
 
   const businessNet = state.businesses.reduce(
     (s, b) => s + (b.monthlyRevenue - b.monthlyExpense),
@@ -324,6 +327,8 @@ export function createNewLife(config: LifeSetupConfig, runNumber: number): LifeS
     runNumber,
     generation: 1,
     ancestorNames: [],
+    dynastyLineage: [],
+    dailySeed: config.dailySeed,
     name: config.name.trim() || 'Kevin Pratama',
     gender: config.gender,
     birthYear: config.birthYear,
@@ -365,6 +370,18 @@ export function createNewLife(config: LifeSetupConfig, runNumber: number): LifeS
     paylaterDebt: 0,
     usedPinjolEver: false,
     criminalRecordSkck: false,
+    ledger: [
+      {
+        id: `led_init_${Date.now()}`,
+        age: startAge,
+        year: currentYear,
+        amount: cash,
+        category: 'family',
+        label: startAge === 0
+          ? { id: 'Tabungan awal kelahiran dari keluarga', en: 'Family birth savings gift' }
+          : { id: 'Tabungan pelajar awal', en: 'Initial student savings' },
+      },
+    ],
 
     education: {
       tier: startAge >= 15 ? 'sma' : 'none',
@@ -395,6 +412,8 @@ export function createNewLife(config: LifeSetupConfig, runNumber: number): LifeS
     sportDoneThisYear: false,
     lifestyleDoneThisYear: false,
     retirementActivityDoneThisYear: false,
+    toddlerActivityDoneThisYear: false,
+    piggyBankCountedThisYear: false,
     sideHustleRoundsThisYear: 0,
     shadyShortcutDoneThisYear: false,
     temuSapaLeftThisYear: 2,
@@ -427,6 +446,7 @@ export function createNewLife(config: LifeSetupConfig, runNumber: number): LifeS
     pets: [],
 
     flags: {},
+    seenEventIds: [],
     stamps: [],
     keepsakes: [initialKeepsake],
     diary: [
@@ -627,7 +647,9 @@ export function advanceOneYear(prev: LifeState): LifeState {
 
   const nextAge = prev.age + 1;
   const nextYear = prev.currentYear + 1;
-  const seed = hashStr(`${prev.lifeId}-${nextYear}-${nextAge}`);
+  const seed = prev.dailySeed
+    ? hashStr(`daily-${prev.dailySeed}-${nextAge}`)
+    : hashStr(`${prev.lifeId}-${nextYear}-${nextAge}`);
   const rand = seededRand(seed);
 
   let cash = prev.cash;
@@ -641,6 +663,7 @@ export function advanceOneYear(prev: LifeState): LifeState {
   let retired = prev.retired;
   let pensionMonthly = prev.pensionMonthly;
   const diaryEntries: DiaryEntry[] = [];
+  const ledgerEntries: FinancialLedgerEntry[] = [];
   const keepsakes = [...prev.keepsakes];
   const news = [...prev.news];
   const flags = { ...prev.flags };
@@ -683,9 +706,16 @@ export function advanceOneYear(prev: LifeState): LifeState {
     });
   }
 
-  // 2. Annual cashflow (salary, pension, businesses, rental, living costs, KPR, debt interest)
+  // 2. Annual cashflow (allowance for schoolkids, salary, pension, businesses, rental, living costs, KPR, debt interest)
   const payslip = computePayslip(prev);
+  const bg = getFamilyBackgroundById(prev.familyBackgroundId);
+  const annualAllowance =
+    nextAge >= 6 && nextAge <= 17
+      ? Math.max(600_000, Math.min(4_800_000, Math.round(bg.parentIncomeMonthly * 0.08 * 12)))
+      : 0;
+
   const annualIncome =
+    annualAllowance +
     payslip.netMonthly * 12 +
     prev.businesses.reduce((s, b) => s + Math.max(0, b.monthlyRevenue - b.monthlyExpense) * 12, 0) +
     prev.properties.reduce((s, p) => s + p.rentalMonthlyIncome * 12, 0) +
@@ -694,7 +724,7 @@ export function advanceOneYear(prev: LifeState): LifeState {
   let annualExpenses =
     (payslip.estimatedLivingCost + payslip.kprAndDebtCost + payslip.insuranceAndPetCost) * 12;
 
-  // Tuition costs if currently in S1/S2 (unless LPDP)
+  // Tuition costs if currently in S2 (unless LPDP)
   if (education.inS2 && !education.lpdpAwardee) {
     annualExpenses += 22_000_000;
   }
@@ -721,6 +751,28 @@ export function advanceOneYear(prev: LifeState): LifeState {
   }
 
   cash += annualIncome - annualExpenses;
+  if (annualIncome > 0) {
+    ledgerEntries.push({
+      id: `led_inc_${nextYear}_${nextAge}`,
+      age: nextAge,
+      year: nextYear,
+      amount: Math.round(annualIncome),
+      category: 'income',
+      label: annualAllowance > 0 && annualIncome === annualAllowance
+        ? { id: `Uang jajan tahunan (${nextYear})`, en: `Annual pocket allowance (${nextYear})` }
+        : { id: `Pemasukan tahunan (${nextYear})`, en: `Annual income (${nextYear})` },
+    });
+  }
+  if (annualExpenses > 0) {
+    ledgerEntries.push({
+      id: `led_exp_${nextYear}_${nextAge}`,
+      age: nextAge,
+      year: nextYear,
+      amount: -Math.round(annualExpenses),
+      category: 'living',
+      label: { id: `Biaya hidup, cicilan & pemeliharaan (${nextYear})`, en: `Living, upkeep & installments (${nextYear})` },
+    });
+  }
 
   // 3. Investments valuation + recurring auto-invest
   const holdings = { ...prev.holdings };
@@ -753,6 +805,14 @@ export function advanceOneYear(prev: LifeState): LifeState {
     const annualContribution = prev.autoInvest.monthlyAmount * 12;
     if (cash >= annualContribution + 2_000_000) {
       cash -= annualContribution;
+      ledgerEntries.push({
+        id: `led_auto_${nextYear}_${nextAge}`,
+        age: nextAge,
+        year: nextYear,
+        amount: -annualContribution,
+        category: 'invest',
+        label: { id: 'Pembelian otomatis portofolio', en: 'Recurring auto-invest contribution' },
+      });
       const weights = getAutoInvestWeights(prev.autoInvest.profile, prev.autoInvest.customWeights);
       const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0) || 100;
       for (const [instId, w] of Object.entries(weights)) {
@@ -779,7 +839,7 @@ export function advanceOneYear(prev: LifeState): LifeState {
     }
   }
 
-  // 4. Properties appreciation & KPR amortization
+  // 4. Properties appreciation & KPR amortization + Business valuation refresh
   const properties = prev.properties.map((p) => {
     const def = PROPERTIES_CATALOG.find((x) => x.id === p.propertyId);
     const app = def?.annualAppreciation ?? 0.06;
@@ -792,22 +852,46 @@ export function advanceOneYear(prev: LifeState): LifeState {
     };
   });
 
+  const businesses = prev.businesses.map((b) => {
+    const annualProfit = Math.max(8_000_000, (b.monthlyRevenue - b.monthlyExpense) * 12);
+    const rep = b.reputation ?? 65;
+    const growthDrift = 0.96 + (rep / 100) * 0.1 + (rand() * 0.06 - 0.03);
+    const nextRev = Math.max(b.monthlyExpense + 500_000, Math.round(b.monthlyRevenue * growthDrift));
+    return {
+      ...b,
+      monthlyRevenue: nextRev,
+      valuation: Math.max(60_000_000, Math.round(annualProfit * (2.6 + b.level * 0.75) * (0.85 + rep / 200))),
+      upgradedThisYear: false,
+    };
+  });
+
   // Expire gadgets
   const gadgets = prev.gadgets.filter((g) => nextAge <= g.expiresAge);
   const hasLaptop = gadgets.some((g) => g.kind === 'laptop');
 
-  // 5. Weekly Schedule effects & Burnout
+  // 5. Weekly Schedule effects & Burnout (strictly Age 12+)
   const totalScheduled =
-    prev.schedule.courses + prev.schedule.friends + prev.schedule.sideHustle;
-  const sleepDeficit = Math.max(0, 12 - prev.schedule.sleep);
+    nextAge >= 12 ? prev.schedule.courses + prev.schedule.friends + prev.schedule.sideHustle : 0;
+  const sleepDeficit = nextAge >= 12 ? Math.max(0, 12 - prev.schedule.sleep) : 0;
   const burnoutRisk = clamp(
     prev.burnoutRisk * 0.55 + Math.max(0, totalScheduled - 18) * 2.4 + sleepDeficit * 3.5 + (job ? 10 : 0)
   );
 
   const courseDef = WEEKLY_COURSES.find((c) => c.id === prev.schedule.selectedCourseId);
-  if (prev.schedule.courses > 0 && courseDef) {
+  if (nextAge >= 12 && prev.schedule.courses > 0 && courseDef) {
     if (cash >= courseDef.annualCost) {
       cash -= courseDef.annualCost;
+      if (courseDef.annualCost > 0) {
+        annualExpenses += courseDef.annualCost;
+        ledgerEntries.push({
+          id: `led_course_${nextYear}_${nextAge}`,
+          age: nextAge,
+          year: nextYear,
+          amount: -courseDef.annualCost,
+          category: 'education',
+          label: { id: `Kursus: ${courseDef.name.id}`, en: `Course: ${courseDef.name.en}` },
+        });
+      }
       const mult = hasLaptop ? 1.25 : 1;
       const xpGain = Math.round(prev.schedule.courses * 4.5 * mult);
       if (courseDef.targetSkill) {
@@ -1156,6 +1240,7 @@ export function advanceOneYear(prev: LifeState): LifeState {
     job,
     retired,
     pensionMonthly,
+    businesses,
     holdings,
     marketMultipliers,
     marketPriceHistory,
@@ -1168,6 +1253,7 @@ export function advanceOneYear(prev: LifeState): LifeState {
     pets,
     flags,
     keepsakes,
+    ledger: [...ledgerEntries, ...(prev.ledger ?? [])].slice(0, 80),
     news: news.slice(0, 30),
     sickCondition,
     simFailedThisYear: { simC: false, simA: false },
@@ -1175,6 +1261,8 @@ export function advanceOneYear(prev: LifeState): LifeState {
     sportDoneThisYear: false,
     lifestyleDoneThisYear: false,
     retirementActivityDoneThisYear: false,
+    toddlerActivityDoneThisYear: false,
+    piggyBankCountedThisYear: false,
     sideHustleRoundsThisYear: 0,
     shadyShortcutDoneThisYear: false,
     temuSapaLeftThisYear: 2,
@@ -1305,6 +1393,11 @@ export function resolveEventChoice(
   choice: EventChoice,
   communityPct: number
 ): LifeState {
+  // STRICT FINANCIAL GUARD: never allow choosing a paid option without sufficient cash
+  if (choice.costCash && choice.costCash > 0 && prev.cash < choice.costCash) {
+    return prev;
+  }
+
   let checkpoints = prev.checkpoints;
   if (event.isTurningPoint) {
     checkpoints = [createCheckpointSnapshot(prev, event.title, choice.label), ...prev.checkpoints].slice(0, 60);
@@ -1341,8 +1434,57 @@ export function resolveEventChoice(
     }
   }
 
-  let cash = prev.cash + (eff.cashDelta ?? 0);
-  if (eff.cashDelta) deltas.push(`${eff.cashDelta > 0 ? '+' : ''}${formatIdr(eff.cashDelta)}`);
+  // STRICT CASH DEDUCTION: deduct costCash once without double-subtracting when cashDelta already equals -costCash
+  const costDeduct =
+    choice.costCash && choice.costCash > 0
+      ? eff.cashDelta !== undefined && eff.cashDelta < 0 && Math.abs(eff.cashDelta) === choice.costCash
+        ? 0
+        : choice.costCash
+      : 0;
+  let netCashDelta = (eff.cashDelta ?? 0) - costDeduct;
+
+  // Apply living business updates or Startup Acquisition Exit!
+  let businesses = prev.businesses;
+  if (eff.businessUpdate) {
+    const bu = eff.businessUpdate;
+    if (bu.exitSellPrice && bu.exitSellPrice > 0) {
+      netCashDelta += bu.exitSellPrice;
+      businesses = prev.businesses.filter((b) => b.id !== bu.businessId);
+    } else {
+      businesses = prev.businesses.map((b) => {
+        if (b.id !== bu.businessId) return b;
+        const nextRev = bu.revenueMult ? Math.max(b.monthlyExpense + 500_000, Math.round(b.monthlyRevenue * bu.revenueMult)) : b.monthlyRevenue;
+        const nextRep = clamp((b.reputation ?? 65) + (bu.reputationDelta ?? 0));
+        const annualProfit = Math.max(8_000_000, (nextRev - b.monthlyExpense) * 12);
+        return {
+          ...b,
+          monthlyRevenue: nextRev,
+          reputation: nextRep,
+          valuation: Math.max(60_000_000, Math.round(annualProfit * (2.6 + b.level * 0.75) * (0.85 + nextRep / 200))),
+        };
+      });
+    }
+  }
+
+  const cash = prev.cash + netCashDelta;
+  if (netCashDelta !== 0) {
+    deltas.push(`${netCashDelta > 0 ? '+' : ''}${formatIdr(netCashDelta)}`);
+  }
+
+  const nextLedger: FinancialLedgerEntry[] =
+    netCashDelta !== 0
+      ? [
+          {
+            id: `led_ev_${event.id}_${Date.now()}`,
+            age: prev.age,
+            year: prev.currentYear,
+            amount: Math.round(netCashDelta),
+            category: eff.businessUpdate?.exitSellPrice ? 'business' : netCashDelta > 0 ? 'income' : 'purchase',
+            label: choice.label,
+          },
+          ...(prev.ledger ?? []),
+        ].slice(0, 80)
+      : prev.ledger ?? [];
 
   const pinjolDebt = Math.max(0, prev.pinjolDebt + (eff.pinjolDelta ?? 0));
   const paylaterDebt = Math.max(0, prev.paylaterDebt + (eff.paylaterDelta ?? 0));
@@ -1350,6 +1492,7 @@ export function resolveEventChoice(
   const pinjolAge = prev.pinjolAge ?? (choice.isPinjol ? prev.age : undefined);
 
   const people = prev.people.map((p) => {
+    if (!p.alive) return p; // NEVER mutate deceased NPCs in live event interactions
     let bond = p.bond;
     if (eff.bondDeltaAll) bond = clamp(bond + eff.bondDeltaAll);
     if (eff.bondDeltaRole && p.role === eff.bondDeltaRole.role) bond = clamp(bond + eff.bondDeltaRole.delta);
@@ -1357,6 +1500,24 @@ export function resolveEventChoice(
       eff.memoryNote && eff.bondDeltaRole && p.role === eff.bondDeltaRole.role
         ? [{ age: prev.age, year: prev.currentYear, text: eff.memoryNote }, ...p.memories]
         : p.memories;
+
+    // Active Parenting updates -> directly shapes Gen 2 Heir!
+    if (eff.childUpdate && p.id === eff.childUpdate.childId && p.role === 'child') {
+      const nextGrades = clamp((p.childGrades ?? 78) + (eff.childUpdate.gradesDelta ?? 0));
+      const existingTraits = p.childEmergingTraits ?? [];
+      const nextTraits: TraitId[] =
+        eff.childUpdate.addTrait && !existingTraits.includes(eff.childUpdate.addTrait)
+          ? [...existingTraits, eff.childUpdate.addTrait].slice(-3)
+          : existingTraits;
+      return {
+        ...p,
+        bond,
+        memories,
+        childGrades: nextGrades,
+        childParentingStyle: eff.childUpdate.parentingStyle ?? p.childParentingStyle,
+        childEmergingTraits: nextTraits,
+      };
+    }
     return { ...p, bond, memories };
   });
 
@@ -1419,6 +1580,8 @@ export function resolveEventChoice(
   if (eff.bondDeltaAll || eff.bondDeltaRole) statsTracker.empathyChoices += 1;
   if (choice.isEmergencyFund) statsTracker.integrityChoices += 1;
 
+  const seenEventIds = Array.from(new Set([...(prev.seenEventIds ?? []), event.id]));
+
   const nextState: LifeState = {
     ...prev,
     cash: Math.round(cash),
@@ -1426,11 +1589,14 @@ export function resolveEventChoice(
     paylaterDebt,
     usedPinjolEver,
     pinjolAge,
+    ledger: nextLedger,
     primary,
     secondary,
     skills,
+    businesses,
     people,
     flags,
+    seenEventIds,
     job,
     certificates,
     keepsakes,
@@ -1904,18 +2070,66 @@ export function continueAsHeir(
   const heirTrack = getCareerTrackById('corp_local');
   const heirRank = heir.age >= 30 ? heirTrack.ranks[2] : heirTrack.ranks[1];
 
+  // Shape Gen 2 Heir directly from Active Parenting choices!
+  const style = heir.childParentingStyle ?? 'balanced';
+  const grades = heir.childGrades ?? 76;
+  const passedTraits: TraitId[] =
+    heir.childEmergingTraits && heir.childEmergingTraits.length > 0
+      ? heir.childEmergingTraits.slice(0, 3)
+      : style === 'warm'
+      ? ['empathetic', 'observant']
+      : style === 'strict'
+      ? ['ambitious', 'pragmatic']
+      : style === 'absent'
+      ? ['pragmatic', 'overthinker']
+      : ['calm_under_fire', 'pragmatic'];
+
+  const heirHappiness = clamp(style === 'warm' ? 78 : style === 'absent' ? 54 : style === 'strict' ? 62 : 70 + Math.round((heir.bond - 60) * 0.2));
+  const heirSmarts = clamp(Math.round(52 + grades * 0.36));
+  const heirDiscipline = clamp(style === 'strict' ? 82 : style === 'balanced' ? 72 : 62);
+  const heirStress = clamp(style === 'strict' ? 32 : style === 'absent' ? 28 : 16);
+
+  const mirror = buildLifeMirrorAnalysis(deceased);
+  const ancestorRecord: DynastyAncestorRecord = {
+    lifeId: deceased.lifeId,
+    generation: deceased.generation,
+    name: deceased.name,
+    degreeSuffix: deceased.education.degreeSuffix,
+    gender: deceased.gender,
+    birthYear: deceased.birthYear,
+    deathYear: deceased.currentYear,
+    deathAge: deceased.age,
+    cityId: deceased.cityId,
+    avatar: deceased.avatar,
+    peakCareerTitle: deceased.job?.title ?? { id: 'Purnabakti / Mandiri', en: 'Retired / Independent' },
+    finalNetWorth: computeNetWorth(deceased).total,
+    archetypeTitle: mirror.archetypeTitle,
+    inheritedByName: heir.name,
+    passedTraits,
+  };
+
   const heirState: LifeState = {
     ...deceased,
     lifeId: `life_gen${nextGen}_${Date.now()}`,
     generation: nextGen,
     ancestorNames: [...deceased.ancestorNames, deceased.name],
+    dynastyLineage: [...(deceased.dynastyLineage ?? []), ancestorRecord],
+    dailySeed: undefined,
     name: heir.name,
     gender: heir.gender,
     birthYear: heirBirthYear,
     age: heir.age,
     avatar: heir.avatar,
-    primary: { health: 84, stress: 22, happiness: 68, smarts: 72 },
-    secondary: { network: 60, charm: 62, intellect: 70, english: 64, discipline: 66, leadership: 62 },
+    traits: passedTraits,
+    primary: { health: 86, stress: heirStress, happiness: heirHappiness, smarts: heirSmarts },
+    secondary: {
+      network: clamp(56 + Math.round(deceased.secondary.network * 0.2)),
+      charm: clamp(style === 'warm' ? 72 : 60),
+      intellect: heirSmarts,
+      english: clamp(60 + Math.round((grades - 70) * 0.4)),
+      discipline: heirDiscipline,
+      leadership: clamp(style === 'strict' || style === 'balanced' ? 68 : 58),
+    },
     skills: {
       leadership: { level: 2, xp: 20 },
       cooking: { level: 2, xp: 10 },
@@ -1929,13 +2143,24 @@ export function continueAsHeir(
     usedPinjolEver: false,
     pinjolAge: undefined,
     criminalRecordSkck: false,
+    ledger: [
+      {
+        id: `led_inherit_${Date.now()}`,
+        age: heir.age,
+        year: deceased.currentYear,
+        amount: inheritedCash,
+        category: 'family',
+        label: { id: `Warisan dari ${deceased.name}`, en: `Inheritance from ${deceased.name}` },
+      },
+    ],
+    seenEventIds: [],
     education: {
       ...deceased.education,
-      tier: heir.age >= 22 ? 's1' : 'sma',
+      tier: heir.age >= 22 ? 's1' : heir.age >= 15 ? 'sma' : heir.age >= 12 ? 'smp' : heir.age >= 6 ? 'sd' : 'none',
       degreeSuffix: heir.age >= 22 ? 'S.E.' : '',
       inS2: false,
       s2YearsLeft: 0,
-      thesisGrade: heir.age >= 22 ? 'A' : null,
+      thesisGrade: heir.age >= 22 ? (grades >= 82 ? 'A' : 'B') : null,
     },
     licenses: { simC: heir.age >= 18, simA: heir.age >= 22 },
     job:
@@ -1977,8 +2202,8 @@ export function continueAsHeir(
         category: 'milestone',
         title: { id: `Generasi ${nextGen} Dimulai: ${heir.name}`, en: `Generation ${nextGen} Begins: ${heir.name}` },
         body: {
-          id: `Meneruskan wasiat dari ${deceased.name}${donateQuarter ? ' (25% disumbangkan untuk sosial)' : ''}.`,
-          en: `Carrying forward ${deceased.name}’s will${donateQuarter ? ' (25% donated to charity)' : ''}.`,
+          id: `Meneruskan wasiat dari ${deceased.name}${donateQuarter ? ' (25% disumbangkan untuk sosial)' : ''}. Pola asuh & nilai yang ditanamkan membentuk sifat awalmu.`,
+          en: `Carrying forward ${deceased.name}’s legacy${donateQuarter ? ' (25% donated to charity)' : ''}. Your upbringing shaped your starting traits & strengths.`,
         },
       },
     ],

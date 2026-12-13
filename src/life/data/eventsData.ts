@@ -1,5 +1,9 @@
 import { LifeEventModalData, LifeState } from '../types';
 import { formatIdr } from '../format';
+import { pickEraEventForYear } from './eventsEra';
+import { pickButterflyEventForYear } from './eventsArcs';
+import { pickFamilyOrParentingEvent } from './eventsFamily';
+import { pickBusinessEventForYear } from './eventsBusiness';
 
 /**
  * Generates milestone and age-appropriate bilingual yearly events across Age 1 -> 80+.
@@ -721,8 +725,40 @@ export function generateYearlyEvents(state: LifeState, rand: () => number): Life
     });
   }
 
-  // SLICES OF LIFE / MEMORY CALLBACK / MORAL DILEMMAS (when queue is empty)
-  if (events.length === 0 && age >= 14 && age <= 76 && rand() < 0.42) {
+  // MULTI-YEAR BUTTERFLY ARCS & TRAIT GOLDEN-CHOICE EVENTS (high priority callbacks!)
+  if (events.length === 0) {
+    const butterflyEv = pickButterflyEventForYear(state, rand);
+    if (butterflyEv) {
+      events.push(butterflyEv);
+    }
+  }
+
+  // LIVING BUSINESS & STARTUP SIMULATION EVENTS (strictly when player owns business & age 18+)
+  if (events.length === 0 && age >= 18 && state.businesses.length > 0 && rand() < 0.42) {
+    const bizEv = pickBusinessEventForYear(state, rand);
+    if (bizEv) {
+      events.push(bizEv);
+    }
+  }
+
+  // FAMILY DRAMA, SANDWICH GENERATION & ACTIVE PARENTING EVENTS (strictly live NPCs!)
+  if (events.length === 0 && age >= 18 && rand() < 0.44) {
+    const famEv = pickFamilyOrParentingEvent(state, rand);
+    if (famEv) {
+      events.push(famEv);
+    }
+  }
+
+  // ERA-AUTHENTIC & LIFE-STAGE EVENTS (Toddler 1-5, Child 6-14, 2000s/2010s/2020s/2030s-2050s)
+  if (events.length === 0 && age >= 1 && rand() < 0.68) {
+    const eraEv = pickEraEventForYear(state, rand);
+    if (eraEv) {
+      events.push(eraEv);
+    }
+  }
+
+  // SLICES OF LIFE / MEMORY CALLBACK / MORAL DILEMMAS (fallback when queue is still empty)
+  if (events.length === 0 && age >= 18 && age <= 76 && rand() < 0.42) {
     const roll = Math.floor(rand() * 5);
     if (roll === 0 && partner) {
       events.push({
@@ -765,7 +801,7 @@ export function generateYearlyEvents(state: LifeState, rand: () => number): Life
           },
         ],
       });
-    } else if (roll === 1 && livingParent) {
+    } else if (roll === 1 && livingParent && age >= 21) {
       events.push({
         id: `ev_parent_visit_${age}`,
         cardKind: 'CATATAN RUMAH',
@@ -804,7 +840,7 @@ export function generateYearlyEvents(state: LifeState, rand: () => number): Life
           },
         ],
       });
-    } else if (roll === 2) {
+    } else if (roll === 2 && age >= 22) {
       events.push({
         id: `ev_alumni_reunion_${age}`,
         cardKind: 'PESAN MASUK',

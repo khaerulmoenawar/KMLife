@@ -269,6 +269,8 @@ export interface SideHustleDef {
   id: string;
   name: LocalizedText;
   description: LocalizedText;
+  minAge: number;
+  studentFriendly?: boolean;
   capitalPerRound: number;
   minPayout: number;
   maxPayout: number;
@@ -278,9 +280,46 @@ export interface SideHustleDef {
 
 export const SIDE_HUSTLES: SideHustleDef[] = [
   {
+    id: 'student_tutor',
+    name: { id: 'Les Privat SD/SMP', en: 'Neighborhood Tutoring' },
+    description: { id: 'Bantu adik kelas belajar matematika & bahasa Inggris sepulang sekolah.', en: 'Tutor younger kids after school.' },
+    minAge: 15,
+    studentFriendly: true,
+    capitalPerRound: 0,
+    minPayout: 350_000,
+    maxPayout: 850_000,
+    stressCost: 5,
+    skillBoost: 'leadership',
+  },
+  {
+    id: 'student_pulsa',
+    name: { id: 'Jualan Snack & Pulsa Kelas', en: 'School Snack & Top-Up Counter' },
+    description: { id: 'Titip risoles buatan rumah & jual paket data ke teman seangkatan.', en: 'Sell homemade snacks and data top-ups to classmates.' },
+    minAge: 15,
+    studentFriendly: true,
+    capitalPerRound: 150_000,
+    minPayout: 450_000,
+    maxPayout: 1_100_000,
+    stressCost: 4,
+    skillBoost: 'business',
+  },
+  {
+    id: 'student_design',
+    name: { id: 'Komisi Poster & Edit Video', en: 'Poster & Short-Video Commissions' },
+    description: { id: 'Terima order desain poster acara sekolah, turnamen, atau UMKM sekitar.', en: 'Design event posters and edit short clips for local shops.' },
+    minAge: 15,
+    studentFriendly: true,
+    capitalPerRound: 0,
+    minPayout: 400_000,
+    maxPayout: 1_250_000,
+    stressCost: 6,
+    skillBoost: 'craft',
+  },
+  {
     id: 'food_stall',
     name: { id: 'Jualan Makanan', en: 'Pop-Up Food Pre-Order' },
     description: { id: 'Buka PO lauk rumahan atau kopi botol tiap akhir pekan.', en: 'Weekend homemade meal boxes and bottled coffee.' },
+    minAge: 18,
     capitalPerRound: 350_000,
     minPayout: 650_000,
     maxPayout: 1_150_000,
@@ -291,6 +330,7 @@ export const SIDE_HUSTLES: SideHustleDef[] = [
     id: 'small_repair',
     name: { id: 'Jasa Servis Kecil', en: 'Tech & Home Repair Gig' },
     description: { id: 'Perbaiki laptop, AC, atau instalasi listrik ringan tetangga.', en: 'Fix laptops, gadgets, and neighborhood electronics.' },
+    minAge: 18,
     capitalPerRound: 400_000,
     minPayout: 750_000,
     maxPayout: 1_400_000,
@@ -301,6 +341,7 @@ export const SIDE_HUSTLES: SideHustleDef[] = [
     id: 'reselling',
     name: { id: 'Jual Barang Lagi (Reseller)', en: 'Curated Thrift & Reselling' },
     description: { id: 'Cari barang diskonan atau preloved lalu jual ulang daring.', en: 'Flip curated thrift finds and clearance deals online.' },
+    minAge: 18,
     capitalPerRound: 500_000,
     minPayout: 800_000,
     maxPayout: 1_350_000,

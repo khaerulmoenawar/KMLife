@@ -275,3 +275,85 @@ $$;
 
 revoke execute on function public.submit_ghost_echo(text, text, text, text, text) from public, anon;
 grant execute on function public.submit_ghost_echo(text, text, text, text, text) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 5. Daily Seeded Life Challenge Leaderboard
+-- -----------------------------------------------------------------------------
+create table if not exists public.daily_life_leaderboard (
+  id bigint generated always as identity primary key,
+  challenge_date text not null check (challenge_date ~ '^\d{4}-\d{2}-\d{2}$'),
+  player_name text not null check (char_length(player_name) between 1 and 32),
+  archetype_title text not null check (char_length(archetype_title) between 1 and 64),
+  death_age integer not null check (death_age between 18 and 110),
+  final_net_worth bigint not null check (final_net_worth between -10000000000 and 1000000000000),
+  happiness integer not null check (happiness between 0 and 100),
+  stamps_count integer not null check (stamps_count between 0 and 60),
+  score integer not null check (score between 0 and 100000),
+  city_id text not null check (char_length(city_id) between 1 and 32),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists daily_life_leaderboard_date_score_idx
+  on public.daily_life_leaderboard (challenge_date, score desc, created_at asc);
+
+alter table public.daily_life_leaderboard enable row level security;
+
+revoke all on table public.daily_life_leaderboard from public, anon, authenticated;
+grant select on table public.daily_life_leaderboard to anon, authenticated;
+
+drop policy if exists "daily_life_leaderboard_public_read" on public.daily_life_leaderboard;
+create policy "daily_life_leaderboard_public_read"
+  on public.daily_life_leaderboard
+  for select
+  to anon, authenticated
+  using (true);
+
+create or replace function public.submit_daily_life_score(
+  p_challenge_date text,
+  p_player_name text,
+  p_archetype_title text,
+  p_death_age integer,
+  p_final_net_worth bigint,
+  p_happiness integer,
+  p_stamps_count integer,
+  p_score integer,
+  p_city_id text
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_clean_name text := left(coalesce(nullif(btrim(p_player_name), ''), 'Pejalan'), 32);
+  v_clean_arch text := left(coalesce(nullif(btrim(p_archetype_title), ''), 'Arsitek Hidup'), 64);
+  v_id bigint;
+begin
+  if p_challenge_date !~ '^\d{4}-\d{2}-\d{2}$' then
+    raise exception 'Invalid challenge date format';
+  end if;
+
+  insert into public.daily_life_leaderboard (
+    challenge_date, player_name, archetype_title, death_age,
+    final_net_worth, happiness, stamps_count, score, city_id
+  )
+  values (
+    p_challenge_date,
+    v_clean_name,
+    v_clean_arch,
+    greatest(18, least(110, p_death_age)),
+    greatest(-10000000000, least(1000000000000, p_final_net_worth)),
+    greatest(0, least(100, p_happiness)),
+    greatest(0, least(60, p_stamps_count)),
+    greatest(0, least(100000, p_score)),
+    left(coalesce(nullif(btrim(p_city_id), ''), 'jakarta'), 32)
+  )
+  returning id into v_id;
+
+  return v_id;
+end;
+$$;
+
+revoke execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text) from public;
+grant execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text) to anon, authenticated;
+
