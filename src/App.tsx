@@ -21,7 +21,9 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LifeSetupWizard } from '@/components/life/LifeSetupWizard';
 import { LifeShell } from '@/components/life/LifeShell';
 import { CompareLifeModal } from '@/components/life/CompareLifeModal';
+import { AccountModal } from '@/components/AccountModal';
 import { useLifeStore } from '@/life/useLifeStore';
+import { useAccountStore } from '@/store/useAccountStore';
 
 export function App() {
   const view = useGameStore((s) => s.view);
@@ -34,6 +36,7 @@ export function App() {
   const getActiveScenario = useGameStore((s) => s.getActiveScenario);
   const activeRun = useGameStore((s) => s.activeRun);
   const startNewLife = useLifeStore((s) => s.startNewLife);
+  const restoreAccountSession = useAccountStore((s) => s.restoreSession);
 
   const [atmosphere, setAtmosphere] = useState<Atmosphere>('amber');
   const [urgentPulse, setUrgentPulse] = useState(false);
@@ -41,7 +44,8 @@ export function App() {
 
   useEffect(() => {
     void hydrateFromCloud();
-  }, [hydrateFromCloud]);
+    void restoreAccountSession();
+  }, [hydrateFromCloud, restoreAccountSession]);
 
   useEffect(() => {
     const checkUrlLinks = () => {
@@ -154,6 +158,7 @@ export function App() {
 
           <SlideOverDrawers />
           <QuestModal />
+          <AccountModal />
 
           {sharedFriendLife && (
             <CompareLifeModal

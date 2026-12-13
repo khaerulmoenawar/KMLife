@@ -290,6 +290,7 @@ create table if not exists public.daily_life_leaderboard (
   stamps_count integer not null check (stamps_count between 0 and 60),
   score integer not null check (score between 0 and 100000),
   city_id text not null check (char_length(city_id) between 1 and 32),
+  verified_username text null check (verified_username is null or verified_username ~ '^[a-zA-Z0-9_]{3,20}$'),
   created_at timestamptz not null default now()
 );
 
@@ -308,6 +309,294 @@ create policy "daily_life_leaderboard_public_read"
   to anon, authenticated
   using (true);
 
+-- -----------------------------------------------------------------------------
+-- 6. Self-Contained Username & Password Accounts + Cloud Sync (pgcrypto bcrypt)
+-- -----------------------------------------------------------------------------
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.player_accounts (
+  id uuid primary key default gen_random_uuid(),
+  username text not null check (username ~ '^[a-zA-Z0-9_]{3,20}$'),
+  username_lower text generated always as (lower(username)) stored not null unique,
+  password_hash text not null,
+  save_payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.player_accounts enable row level security;
+revoke all on table public.player_accounts from public, anon, authenticated;
+
+drop policy if exists "player_accounts_no_direct_access" on public.player_accounts;
+create policy "player_accounts_no_direct_access"
+  on public.player_accounts
+  for all
+  to anon, authenticated
+  using (false)
+  with check (false);
+
+create table if not exists public.player_account_sessions (
+  token_hash text primary key,
+  account_id uuid not null references public.player_accounts(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '90 days')
+);
+
+create index if not exists player_account_sessions_account_id_idx
+  on public.player_account_sessions (account_id);
+
+create index if not exists player_account_sessions_expires_at_idx
+  on public.player_account_sessions (expires_at);
+
+alter table public.player_account_sessions enable row level security;
+revoke all on table public.player_account_sessions from public, anon, authenticated;
+
+drop policy if exists "player_account_sessions_no_direct_access" on public.player_account_sessions;
+create policy "player_account_sessions_no_direct_access"
+  on public.player_account_sessions
+  for all
+  to anon, authenticated
+  using (false)
+  with check (false);
+
+create or replace function public.register_player_account(
+  p_username text,
+  p_password text,
+  p_initial_save jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_clean_username text := btrim(coalesce(p_username, ''));
+  v_lower text := lower(v_clean_username);
+  v_payload jsonb := coalesce(p_initial_save, '{}'::jsonb);
+  v_account_id uuid;
+  v_updated_at timestamptz;
+  v_raw_token text;
+  v_token_hash text;
+begin
+  if v_clean_username !~ '^[a-zA-Z0-9_]{3,20}$' then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_USERNAME');
+  end if;
+
+  if p_password is null or char_length(p_password) < 6 or char_length(p_password) > 128 then
+    return jsonb_build_object('ok', false, 'code', 'WEAK_PASSWORD');
+  end if;
+
+  if octet_length(v_payload::text) > 1500000 then
+    return jsonb_build_object('ok', false, 'code', 'PAYLOAD_TOO_LARGE');
+  end if;
+
+  if exists (select 1 from public.player_accounts pa where pa.username_lower = v_lower) then
+    return jsonb_build_object('ok', false, 'code', 'USERNAME_TAKEN');
+  end if;
+
+  begin
+    insert into public.player_accounts (username, password_hash, save_payload)
+    values (
+      v_clean_username,
+      extensions.crypt(p_password, extensions.gen_salt('bf', 10)),
+      v_payload
+    )
+    returning id, updated_at into v_account_id, v_updated_at;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'code', 'USERNAME_TAKEN');
+  end;
+
+  v_raw_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_token_hash := encode(extensions.digest(v_raw_token, 'sha256'), 'hex');
+
+  insert into public.player_account_sessions (token_hash, account_id)
+  values (v_token_hash, v_account_id);
+
+  return jsonb_build_object(
+    'ok', true,
+    'account_id', v_account_id,
+    'username', v_clean_username,
+    'session_token', v_raw_token,
+    'updated_at', v_updated_at
+  );
+end;
+$$;
+
+revoke execute on function public.register_player_account(text, text, jsonb) from public;
+grant execute on function public.register_player_account(text, text, jsonb) to anon, authenticated;
+
+create or replace function public.login_player_account(
+  p_username text,
+  p_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_lower text := lower(btrim(coalesce(p_username, '')));
+  v_acc record;
+  v_raw_token text;
+  v_token_hash text;
+begin
+  if v_lower = '' or p_password is null or char_length(p_password) < 1 then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_CREDENTIALS');
+  end if;
+
+  select id, username, password_hash, save_payload, updated_at
+  into v_acc
+  from public.player_accounts
+  where username_lower = v_lower;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_CREDENTIALS');
+  end if;
+
+  if extensions.crypt(p_password, v_acc.password_hash) <> v_acc.password_hash then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_CREDENTIALS');
+  end if;
+
+  delete from public.player_account_sessions
+  where account_id = v_acc.id
+    and expires_at < now();
+
+  v_raw_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_token_hash := encode(extensions.digest(v_raw_token, 'sha256'), 'hex');
+
+  insert into public.player_account_sessions (token_hash, account_id)
+  values (v_token_hash, v_acc.id);
+
+  return jsonb_build_object(
+    'ok', true,
+    'account_id', v_acc.id,
+    'username', v_acc.username,
+    'session_token', v_raw_token,
+    'save_payload', v_acc.save_payload,
+    'updated_at', v_acc.updated_at
+  );
+end;
+$$;
+
+revoke execute on function public.login_player_account(text, text) from public;
+grant execute on function public.login_player_account(text, text) to anon, authenticated;
+
+create or replace function public.get_player_account_session(
+  p_session_token text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_token_hash text;
+  v_row record;
+begin
+  if p_session_token is null or char_length(p_session_token) < 32 then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  v_token_hash := encode(extensions.digest(p_session_token, 'sha256'), 'hex');
+
+  select a.id, a.username, a.save_payload, a.updated_at
+  into v_row
+  from public.player_account_sessions s
+  join public.player_accounts a on a.id = s.account_id
+  where s.token_hash = v_token_hash
+    and s.expires_at > now();
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  update public.player_account_sessions
+  set last_seen_at = now()
+  where token_hash = v_token_hash;
+
+  return jsonb_build_object(
+    'ok', true,
+    'account_id', v_row.id,
+    'username', v_row.username,
+    'save_payload', v_row.save_payload,
+    'updated_at', v_row.updated_at
+  );
+end;
+$$;
+
+revoke execute on function public.get_player_account_session(text) from public;
+grant execute on function public.get_player_account_session(text) to anon, authenticated;
+
+create or replace function public.sync_player_account_save(
+  p_session_token text,
+  p_save_payload jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_token_hash text;
+  v_account_id uuid;
+  v_updated_at timestamptz;
+begin
+  if p_session_token is null or char_length(p_session_token) < 32 then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  if p_save_payload is null or octet_length(p_save_payload::text) > 1500000 then
+    return jsonb_build_object('ok', false, 'code', 'PAYLOAD_TOO_LARGE');
+  end if;
+
+  v_token_hash := encode(extensions.digest(p_session_token, 'sha256'), 'hex');
+
+  select s.account_id
+  into v_account_id
+  from public.player_account_sessions s
+  where s.token_hash = v_token_hash
+    and s.expires_at > now();
+
+  if not found then
+    return jsonb_build_object('ok', false, 'code', 'INVALID_SESSION');
+  end if;
+
+  update public.player_accounts
+  set save_payload = p_save_payload,
+      updated_at = now()
+  where id = v_account_id
+  returning updated_at into v_updated_at;
+
+  return jsonb_build_object('ok', true, 'updated_at', v_updated_at);
+end;
+$$;
+
+revoke execute on function public.sync_player_account_save(text, jsonb) from public;
+grant execute on function public.sync_player_account_save(text, jsonb) to anon, authenticated;
+
+create or replace function public.logout_player_account(
+  p_session_token text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_token_hash text;
+begin
+  if p_session_token is not null and char_length(p_session_token) >= 32 then
+    v_token_hash := encode(extensions.digest(p_session_token, 'sha256'), 'hex');
+    delete from public.player_account_sessions where token_hash = v_token_hash;
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.logout_player_account(text) from public;
+grant execute on function public.logout_player_account(text) to anon, authenticated;
+
 create or replace function public.submit_daily_life_score(
   p_challenge_date text,
   p_player_name text,
@@ -317,7 +606,8 @@ create or replace function public.submit_daily_life_score(
   p_happiness integer,
   p_stamps_count integer,
   p_score integer,
-  p_city_id text
+  p_city_id text,
+  p_session_token text default null
 )
 returns bigint
 language plpgsql
@@ -327,15 +617,27 @@ as $$
 declare
   v_clean_name text := left(coalesce(nullif(btrim(p_player_name), ''), 'Pejalan'), 32);
   v_clean_arch text := left(coalesce(nullif(btrim(p_archetype_title), ''), 'Arsitek Hidup'), 64);
+  v_verified_username text := null;
+  v_token_hash text;
   v_id bigint;
 begin
   if p_challenge_date !~ '^\d{4}-\d{2}-\d{2}$' then
     raise exception 'Invalid challenge date format';
   end if;
 
+  if p_session_token is not null and char_length(p_session_token) >= 32 then
+    v_token_hash := encode(extensions.digest(p_session_token, 'sha256'), 'hex');
+    select a.username
+    into v_verified_username
+    from public.player_account_sessions s
+    join public.player_accounts a on a.id = s.account_id
+    where s.token_hash = v_token_hash
+      and s.expires_at > now();
+  end if;
+
   insert into public.daily_life_leaderboard (
     challenge_date, player_name, archetype_title, death_age,
-    final_net_worth, happiness, stamps_count, score, city_id
+    final_net_worth, happiness, stamps_count, score, city_id, verified_username
   )
   values (
     p_challenge_date,
@@ -346,7 +648,8 @@ begin
     greatest(0, least(100, p_happiness)),
     greatest(0, least(60, p_stamps_count)),
     greatest(0, least(100000, p_score)),
-    left(coalesce(nullif(btrim(p_city_id), ''), 'jakarta'), 32)
+    left(coalesce(nullif(btrim(p_city_id), ''), 'jakarta'), 32),
+    v_verified_username
   )
   returning id into v_id;
 
@@ -354,6 +657,7 @@ begin
 end;
 $$;
 
-revoke execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text) from public;
-grant execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text) to anon, authenticated;
+revoke execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text, text) from public;
+grant execute on function public.submit_daily_life_score(text, text, text, integer, bigint, integer, integer, integer, text, text) to anon, authenticated;
+
 

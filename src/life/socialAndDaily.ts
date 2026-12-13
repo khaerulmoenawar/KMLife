@@ -23,6 +23,7 @@ import {
   TRAIT_OPTIONS,
 } from '@/data/characterOptions';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { getStoredAccountSessionToken, getStoredAccountUsername } from '@/lib/accountAuth';
 
 const LOCAL_DAILY_BOARD_KEY = 'itslife-daily-board-v1';
 
@@ -99,6 +100,7 @@ const FALLBACK_BOARD_ENTRIES = (dateKey: string): DailyLeaderboardEntry[] => [
     id: `seed_1_${dateKey}`,
     challengeDate: dateKey,
     playerName: 'Nadia Kusuma',
+    verifiedUsername: 'nadia_km',
     archetypeTitle: 'Arsitek Kemandirian',
     deathAge: 78,
     finalNetWorth: 3_420_000_000,
@@ -112,6 +114,7 @@ const FALLBACK_BOARD_ENTRIES = (dateKey: string): DailyLeaderboardEntry[] => [
     id: `seed_2_${dateKey}`,
     challengeDate: dateKey,
     playerName: 'Bagas Pratama',
+    verifiedUsername: 'bagas_jkt',
     archetypeTitle: 'Penjaga Api Keluarga',
     deathAge: 74,
     finalNetWorth: 1_280_000_000,
@@ -125,6 +128,7 @@ const FALLBACK_BOARD_ENTRIES = (dateKey: string): DailyLeaderboardEntry[] => [
     id: `seed_3_${dateKey}`,
     challengeDate: dateKey,
     playerName: 'Clara Wijaya',
+    verifiedUsername: null,
     archetypeTitle: 'Pemikir Tenang',
     deathAge: 76,
     finalNetWorth: 890_000_000,
@@ -144,7 +148,9 @@ export async function fetchDailyLeaderboard(
     try {
       const { data, error } = await client
         .from('daily_life_leaderboard')
-        .select('id, challenge_date, player_name, archetype_title, death_age, final_net_worth, happiness, stamps_count, score, city_id, created_at')
+        .select(
+          'id, challenge_date, player_name, archetype_title, death_age, final_net_worth, happiness, stamps_count, score, city_id, verified_username, created_at'
+        )
         .eq('challenge_date', dateKey)
         .order('score', { ascending: false })
         .limit(25);
@@ -160,6 +166,7 @@ export async function fetchDailyLeaderboard(
           stampsCount: Number(row.stamps_count),
           score: Number(row.score),
           cityId: row.city_id,
+          verifiedUsername: typeof row.verified_username === 'string' ? row.verified_username : null,
           createdAt: row.created_at,
         }));
         if (mapped.length > 0) return { entries: mapped, isLive: true };
@@ -191,6 +198,8 @@ export async function submitDailyChallengeScore(
   const mirror = buildLifeMirrorAnalysis(life);
   const nw = computeNetWorth(life).total;
   const score = computeDailyLifeScore(life);
+  const sessionToken = getStoredAccountSessionToken();
+  const verifiedUsername = getStoredAccountUsername();
 
   const client = getSupabaseClient();
   if (client && isSupabaseConfigured()) {
@@ -205,6 +214,7 @@ export async function submitDailyChallengeScore(
         p_stamps_count: life.stamps.length,
         p_score: score,
         p_city_id: life.cityId,
+        p_session_token: sessionToken,
       });
       if (!error) return { ok: true, score, isLive: true };
     } catch {
@@ -219,6 +229,7 @@ export async function submitDailyChallengeScore(
       id: `local_${Date.now()}`,
       challengeDate: dateKey,
       playerName: life.name,
+      verifiedUsername,
       archetypeTitle: mirror.archetype[lang],
       deathAge: life.age,
       finalNetWorth: Math.round(nw),

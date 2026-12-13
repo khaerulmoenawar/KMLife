@@ -370,6 +370,7 @@ export interface DailyLeaderboardEntry {
   stampsCount: number;
   score: number;
   cityId: string;
+  verifiedUsername?: string | null;
   createdAt: string;
 }
 

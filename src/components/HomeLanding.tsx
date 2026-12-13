@@ -4,17 +4,21 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  Cloud,
   Compass,
   FolderKanban,
   GitBranch,
+  LogIn,
   PenTool,
   Play,
+  ShieldCheck,
   Sparkles,
   Swords,
   Trophy,
   Users,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
+import { useAccountStore } from '@/store/useAccountStore';
 import { useLifeStore } from '@/life/useLifeStore';
 import { DailyLeaderboardEntry } from '@/life/types';
 import { formatIdr, getAgeStage } from '@/life/format';
@@ -86,6 +90,10 @@ export function HomeLanding() {
   const startDailyLifeChallenge = useLifeStore((s) => s.startDailyLifeChallenge);
   const archivedLives = useLifeStore((s) => s.archivedLives);
   const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
+
+  const account = useAccountStore((s) => s.account);
+  const syncStatus = useAccountStore((s) => s.syncStatus);
+  const openAccountModal = useAccountStore((s) => s.openModal);
 
   const [dailyTop, setDailyTop] = useState<DailyLeaderboardEntry[]>([]);
   const [dailyBoardLive, setDailyBoardLive] = useState(false);
@@ -320,41 +328,120 @@ export function HomeLanding() {
             </div>
           )}
 
-          {/* Primary Actions */}
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              id="btn-start-life-sandbox"
-              type="button"
-              onClick={() => setView('life_setup')}
-              className="tactile-btn-primary group inline-flex min-h-[50px] items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
-            >
-              <span>{lang === 'id' ? 'Mulai Hidup Baru (0 → 80+)' : 'Start New Life (Age 0 → 80+)'}</span>
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-            </button>
+          {/* Dual Entry Primary Actions: Play Without Login (Guest) + Login / Create Account */}
+          <div className="space-y-2.5 pt-1">
+            {account ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  id="btn-start-life-sandbox"
+                  type="button"
+                  onClick={() => setView(activeLife ? 'life_play' : 'life_setup')}
+                  className="tactile-btn-primary group inline-flex min-h-[50px] items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-bold"
+                >
+                  <span>
+                    {activeLife
+                      ? lang === 'id'
+                        ? 'Lanjutkan Hidup'
+                        : 'Continue Life'
+                      : lang === 'id'
+                      ? 'Mulai Hidup Baru (0 → 80+)'
+                      : 'Start New Life (Age 0 → 80+)'}
+                  </span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </button>
 
-            <button
-              id="btn-start-main-story"
-              type="button"
-              onClick={() => setView('creator')}
-              className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] border-[#E8E4DC] border-b-[3px] bg-white px-5 py-3.5 text-sm font-bold text-[#18181B] transition hover:border-[#3B82F6] active:translate-y-[1px]"
-            >
-              <Compass className="h-4 w-4 text-[#3B82F6]" />
-              <span>{lang === 'id' ? 'Mode Novel 5 Babak' : '5-Chapter Story Mode'}</span>
-            </button>
+                {activeLife && (
+                  <button
+                    id="btn-new-life-logged-in"
+                    type="button"
+                    onClick={() => setView('life_setup')}
+                    className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] border-[#E8E4DC] border-b-[3px] bg-white px-5 py-3.5 text-sm font-bold text-[#18181B] transition hover:border-[#FF6B6B]"
+                  >
+                    <span>{lang === 'id' ? 'Hidup Baru' : 'New Life'}</span>
+                  </button>
+                )}
 
-            {canResume && savedScenario && activeRun && (
-              <button
-                id="btn-resume-saved-run"
-                type="button"
-                onClick={resumeSavedRun}
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>
-                  {UI.resumeRun[lang]} (#{activeRun.turn})
-                </span>
-              </button>
+                <button
+                  id="btn-open-auth-landing"
+                  type="button"
+                  onClick={() => openAccountModal()}
+                  className="inline-flex min-h-[50px] items-center gap-2 rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-xs font-extrabold text-[#047857] transition hover:bg-[#D1FAE5]"
+                >
+                  <Cloud className="h-4 w-4 text-[#10B981]" />
+                  <span className="font-mono">@{account.username}</span>
+                  <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-[#059669]">
+                    {syncStatus === 'syncing' ? 'Sync…' : 'Cloud Synced'}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  id="btn-play-guest"
+                  type="button"
+                  onClick={() => setView(activeLife ? 'life_play' : 'life_setup')}
+                  className="tactile-btn-primary group inline-flex min-h-[52px] items-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm font-extrabold"
+                >
+                  <span>
+                    {lang === 'id'
+                      ? activeLife
+                        ? 'Main Tanpa Login · Lanjutkan'
+                        : 'Main Tanpa Login'
+                      : activeLife
+                      ? 'Play Without Login · Continue'
+                      : 'Play Without Login (Guest)'}
+                  </span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </button>
+
+                <button
+                  id="btn-open-auth-landing"
+                  type="button"
+                  onClick={() => openAccountModal('register')}
+                  className="inline-flex min-h-[52px] items-center gap-2 rounded-2xl border-[1.5px] border-[#BFDBFE] border-b-[3px] bg-white px-5 py-3.5 text-sm font-extrabold text-[#1D4ED8] shadow-2xs transition hover:border-[#3B82F6] hover:bg-[#EFF6FF] active:translate-y-[1px]"
+                >
+                  <LogIn className="h-4 w-4 text-[#3B82F6]" />
+                  <span>{lang === 'id' ? 'Login / Daftar Akun' : 'Login / Create Account'}</span>
+                </button>
+              </div>
             )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              {!account && activeLife && (
+                <button
+                  id="btn-start-life-sandbox"
+                  type="button"
+                  onClick={() => setView('life_setup')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E8E4DC] bg-white px-3.5 py-2 text-xs font-bold text-[#18181B] transition hover:border-[#FF6B6B]"
+                >
+                  <span>{lang === 'id' ? 'Mulai Hidup Baru (0 → 80+)' : 'Start New Life (Age 0 → 80+)'}</span>
+                </button>
+              )}
+
+              <button
+                id="btn-start-main-story"
+                type="button"
+                onClick={() => setView('creator')}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E8E4DC] bg-white px-4 py-2 text-xs font-bold text-[#52525B] transition hover:border-[#3B82F6] hover:text-[#18181B]"
+              >
+                <Compass className="h-3.5 w-3.5 text-[#3B82F6]" />
+                <span>{lang === 'id' ? 'Mode Novel 5 Babak' : '5-Chapter Story Mode'}</span>
+              </button>
+
+              {canResume && savedScenario && activeRun && (
+                <button
+                  id="btn-resume-saved-run"
+                  type="button"
+                  onClick={resumeSavedRun}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>
+                    {UI.resumeRun[lang]} (#{activeRun.turn})
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -486,7 +573,14 @@ export function HomeLanding() {
                       {i + 1}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-extrabold text-[#18181B]">{row.playerName}</p>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <p className="truncate text-xs font-extrabold text-[#18181B]">{row.playerName}</p>
+                        {row.verifiedUsername && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] px-1 py-0.5 font-mono text-[8px] font-extrabold text-[#047857]">
+                            <ShieldCheck className="h-2.5 w-2.5 text-[#10B981]" />@{row.verifiedUsername}
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate font-mono text-[9px] text-[#71717A] tabular-nums">
                         {formatIdr(row.finalNetWorth)} · {row.deathAge} th
                       </p>

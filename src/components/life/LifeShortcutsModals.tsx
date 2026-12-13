@@ -4,15 +4,20 @@ import { motion } from 'framer-motion';
 import {
   Award,
   Calendar,
+  Cloud,
   FolderKanban,
   GitBranch,
   Globe2,
   History,
   Lock,
+  LogIn,
+  LogOut,
   MapPin,
   Newspaper,
   Play,
   Plus,
+  RefreshCw,
+  ShieldCheck,
   Trash2,
   Trophy,
   UserRound,
@@ -21,6 +26,7 @@ import {
 import { Language } from '@/types/story';
 import { DailyLeaderboardEntry, LifeAgeStage, LifeState } from '@/life/types';
 import { useLifeStore } from '@/life/useLifeStore';
+import { useAccountStore } from '@/store/useAccountStore';
 import { STAMPS_CATALOG } from '@/life/data/stampsData';
 import { getCityById, INDONESIAN_CITIES, OVERSEAS_COUNTRIES } from '@/life/data/worldData';
 import { AGE_GATES, insufficientFundsText, unlockBadgeText } from '@/life/ageGates';
@@ -46,6 +52,12 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
   const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
   const moveToCity = useLifeStore((s) => s.moveToCity);
   const moveToCountry = useLifeStore((s) => s.moveToCountry);
+
+  const account = useAccountStore((s) => s.account);
+  const syncStatus = useAccountStore((s) => s.syncStatus);
+  const openAccountModal = useAccountStore((s) => s.openModal);
+  const syncNow = useAccountStore((s) => s.syncNow);
+  const signOut = useAccountStore((s) => s.signOut);
 
   const [dailyEntries, setDailyEntries] = useState<DailyLeaderboardEntry[]>([]);
   const [dailyLive, setDailyLive] = useState(false);
@@ -315,6 +327,66 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
         {/* 3 INDEPENDENT SAVE SLOTS MANAGER */}
         {modal === 'slots' && (
           <div className="space-y-3">
+            {/* Account & Cloud Sync Strip inside Save Slots */}
+            {account ? (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-[1.5px] border-[#A7F3D0] bg-[#ECFDF5]/80 p-3.5">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase text-[#047857]">
+                    <Cloud className="h-3.5 w-3.5 text-[#10B981]" />
+                    @{account.username} · {syncStatus === 'syncing' ? 'SYNCING…' : 'CLOUD SYNCED'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#065F46]">
+                    {lang === 'id'
+                      ? 'Ketiga slot hidup, stempel, & dinastimu tersimpan aman di cloud.'
+                      : 'All 3 slots, stamps & dynasty records are backed up to the cloud.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void syncNow()}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#A7F3D0] bg-white px-3 py-1.5 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                    {lang === 'id' ? 'Sync' : 'Sync'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void signOut(lang)}
+                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#FECDD3] bg-white px-3 py-1.5 text-xs font-bold text-[#BE123C] hover:bg-[#FFF1F2]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {lang === 'id' ? 'Keluar' : 'Sign Out'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-[1.5px] border-[#BFDBFE] bg-[#EFF6FF]/75 p-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-[10px] font-extrabold uppercase text-[#1D4ED8]">
+                    {lang === 'id' ? 'MODE TAMU · TERSIMPAN LOKAL' : 'GUEST MODE · SAVED LOCALLY'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#1E3A8A]">
+                    {lang === 'id'
+                      ? 'Buat akun username & password untuk cadangkan 3 slot ini ke cloud lintas perangkat tanpa kehilangan progres.'
+                      : 'Create a username & password to back up all 3 slots to the cloud across devices with zero progress loss.'}
+                  </p>
+                </div>
+                <button
+                  id="btn-slots-open-auth"
+                  type="button"
+                  onClick={() => {
+                    setModal(null);
+                    openAccountModal('register');
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#3B82F6] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#2563EB]"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {lang === 'id' ? 'Login / Daftar' : 'Login / Sign Up'}
+                </button>
+              </div>
+            )}
+
             <p className="text-xs text-[#52525B]">
               {lang === 'id'
                 ? 'Jalankan hingga 3 garis hidup berbeda secara paralel — misalnya karier korporat di Slot 1, pebisnis di Slot 2, dan tantangan harian di Slot 3.'
@@ -467,9 +539,17 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
                         {idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-[#18181B]">
-                          {entry.playerName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-xs font-extrabold text-[#18181B]">
+                            {entry.playerName}
+                          </p>
+                          {entry.verifiedUsername && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-[#047857]">
+                              <ShieldCheck className="h-2.5 w-2.5 text-[#10B981]" />
+                              @{entry.verifiedUsername}
+                            </span>
+                          )}
+                        </div>
                         <p className="truncate text-[10px] text-[#52525B] tabular-nums">
                           {entry.archetypeTitle} · {entry.deathAge} th · {formatIdr(entry.finalNetWorth)} · {entry.stampsCount}★
                         </p>

@@ -3,15 +3,18 @@ import {
   Archive,
   Award,
   BookOpen,
+  Cloud,
   Compass,
   History,
   PenTool,
   Sparkles,
+  UserRound,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useGameStore } from '@/store/useGameStore';
+import { useAccountStore } from '@/store/useAccountStore';
 import { useLifeStore } from '@/life/useLifeStore';
 import { UI } from '@/i18n/uiStrings';
 import { soundEngine } from '@/engine/audio';
@@ -30,19 +33,22 @@ export function TopNav() {
   const setShortcutModal = useLifeStore((s) => s.setShortcutModal);
   const allUnlockedStamps = useLifeStore((s) => s.allUnlockedStamps);
 
+  const account = useAccountStore((s) => s.account);
+  const syncStatus = useAccountStore((s) => s.syncStatus);
+  const openAccountModal = useAccountStore((s) => s.openModal);
+
   const totalUnlockedEndings = Object.values(unlockedEndings).reduce(
     (sum, list) => sum + list.length,
     0
   );
 
   const activeQuestCount = activeRun
-    ? Object.values(activeRun.quests ?? {}).filter((q) => q.status === 'active')
-        .length
+    ? Object.values(activeRun.quests ?? {}).filter((q) => q.status === 'active').length
     : 0;
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[#E8E4DC] bg-[#FAF8F5]/88 backdrop-blur-xl">
-      <div className="mx-auto flex h-15 max-w-5xl items-center justify-between gap-2 px-3.5 sm:px-6">
+      <div className="mx-auto flex h-15 max-w-5xl items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6">
         {/* Clean Brand Header: ItsLife by KM ONLY */}
         <div className="flex min-w-0 items-center">
           <button
@@ -52,13 +58,13 @@ export function TopNav() {
               soundEngine.playClick();
               setView('home');
             }}
-            className="group flex min-w-0 shrink-0 items-center gap-2 text-left focus:outline-none min-h-[44px]"
+            className="group flex min-h-[44px] min-w-0 shrink-0 items-center gap-2 text-left focus:outline-none"
             aria-label="ItsLife by KM Home"
           >
             <ItsLifeLogo className="h-8 w-8 shrink-0 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3" />
-            <span className="display-heading whitespace-nowrap text-[18px] sm:text-[21px] font-extrabold tracking-tight text-[#18181B] leading-none">
+            <span className="display-heading whitespace-nowrap text-[17px] sm:text-[21px] font-extrabold tracking-tight text-[#18181B] leading-none">
               Its<span className="text-[#FF6B6B]">Life</span>{' '}
-              <span className="font-sans text-[12px] sm:text-[13px] font-semibold tracking-normal text-[#71717A]">
+              <span className="font-sans text-[11px] sm:text-[13px] font-semibold tracking-normal text-[#71717A]">
                 by KM
               </span>
             </span>
@@ -66,10 +72,10 @@ export function TopNav() {
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Life Sandbox quick buttons */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {/* Life Sandbox quick buttons (hidden on <640px mobile since Stamps & History are on the stage) */}
           {view === 'life_play' && (
-            <div className="flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setShortcutModal('stamps')}
@@ -77,7 +83,7 @@ export function TopNav() {
                 aria-label="Stamps"
               >
                 <Award className="h-3.5 w-3.5 text-[#F59E0B]" />
-                <span className="font-mono text-[11px]">{allUnlockedStamps.length}</span>
+                <span className="font-mono text-[11px] tabular-nums">{allUnlockedStamps.length}</span>
               </button>
               <button
                 type="button"
@@ -154,6 +160,55 @@ export function TopNav() {
             </div>
           )}
 
+          {/* Account Status Pill: Guest ("Tamu · Login") OR Logged-In ("@username · Cloud Synced") */}
+          <button
+            id="nav-account-btn"
+            type="button"
+            onClick={() => openAccountModal(account ? undefined : 'login')}
+            className={`flex h-8.5 max-w-[110px] sm:max-w-none items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-xs font-bold shadow-2xs transition ${
+              account
+                ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+                : 'border-[#E8E4DC] bg-white text-[#3F3F46] hover:border-[#3B82F6] hover:text-[#1D4ED8]'
+            }`}
+            aria-label={
+              account
+                ? `Account @${account.username}`
+                : lang === 'id'
+                ? 'Mode Tamu — Login atau Daftar'
+                : 'Guest Mode — Login or Register'
+            }
+          >
+            {account ? (
+              <>
+                <Cloud
+                  className={`h-3.5 w-3.5 shrink-0 text-[#10B981] ${
+                    syncStatus === 'syncing' ? 'animate-pulse' : ''
+                  }`}
+                />
+                <span className="truncate font-mono text-[11px] font-extrabold">
+                  @{account.username}
+                </span>
+                <span className="hidden md:inline-block rounded-md bg-white px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-[#059669]">
+                  {syncStatus === 'syncing'
+                    ? lang === 'id'
+                      ? 'Sync…'
+                      : 'Sync…'
+                    : 'Cloud Synced'}
+                </span>
+              </>
+            ) : (
+              <>
+                <UserRound className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                <span className="hidden sm:inline text-[11px] font-semibold text-[#71717A]">
+                  {lang === 'id' ? 'Tamu' : 'Guest'}
+                </span>
+                <span className="rounded-md bg-[#EFF6FF] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#1D4ED8]">
+                  {lang === 'id' ? 'Login' : 'Login'}
+                </span>
+              </>
+            )}
+          </button>
+
           {/* Home / Studio quick link */}
           {view !== 'play' && view !== 'life_play' && (
             <button
@@ -163,7 +218,7 @@ export function TopNav() {
                 soundEngine.playClick();
                 setView(view === 'studio' ? 'home' : 'studio');
               }}
-              className={`flex h-8.5 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold shadow-2xs transition ${
+              className={`hidden sm:flex h-8.5 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold shadow-2xs transition ${
                 view === 'studio'
                   ? 'border-[#C4B5FD] bg-[#F5F3FF] text-[#6D28D9]'
                   : 'border-[#E8E4DC] bg-white text-[#3F3F46] hover:border-[#C4B5FD] hover:bg-[#F5F3FF]/60 hover:text-[#6D28D9]'
@@ -174,7 +229,7 @@ export function TopNav() {
               ) : (
                 <PenTool className="h-3.5 w-3.5 text-[#8B5CF6]" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden md:inline">
                 {view === 'studio' ? UI.backHome[lang] : UI.studioCta[lang]}
               </span>
             </button>
@@ -186,14 +241,14 @@ export function TopNav() {
             type="button"
             onClick={() => setActiveDrawer('archive')}
             className={`${
-              view === 'play' || view === 'life_play' ? 'hidden md:flex' : 'flex'
+              view === 'play' || view === 'life_play' ? 'hidden md:flex' : 'hidden sm:flex'
             } h-8.5 items-center gap-1.5 rounded-xl border border-[#E8E4DC] bg-white px-2.5 sm:px-3 text-xs font-semibold text-[#3F3F46] shadow-2xs transition hover:border-[#D4CEC2] hover:text-[#18181B]`}
             aria-label={UI.archiveCta[lang]}
           >
             <Archive className="h-3.5 w-3.5 text-[#F59E0B]" />
             <span className="hidden md:inline">{UI.archiveCta[lang]}</span>
             {totalUnlockedEndings > 0 && (
-              <span className="rounded-md bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#B45309]">
+              <span className="rounded-md bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#B45309] tabular-nums">
                 {totalUnlockedEndings}
               </span>
             )}
@@ -216,10 +271,8 @@ export function TopNav() {
                     soundEngine.playClick();
                     setLang(code);
                   }}
-                  className={`relative z-10 px-2.5 py-1 font-mono text-[11px] font-semibold uppercase transition-colors ${
-                    active
-                      ? 'text-[#18181B]'
-                      : 'text-[#71717A] hover:text-[#18181B]'
+                  className={`relative z-10 px-2 sm:px-2.5 py-1 font-mono text-[11px] font-semibold uppercase transition-colors ${
+                    active ? 'text-[#18181B]' : 'text-[#71717A] hover:text-[#18181B]'
                   }`}
                 >
                   {active && (
@@ -247,11 +300,7 @@ export function TopNav() {
                 : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]'
             }`}
           >
-            {muted ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
+            {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
