@@ -62,7 +62,7 @@ export function LifeEventModal({ life, lang }: Props) {
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl border-[1.5px] border-[#E8E4DC] bg-white p-5 sm:p-6 shadow-2xl"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-3xl border-[1.5px] border-[#E8E4DC] bg-white p-5 sm:p-6 shadow-2xl"
       >
         {/* Top Tag Strip */}
         <div className="mb-3 flex items-center justify-between gap-2">

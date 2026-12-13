@@ -83,7 +83,7 @@ export const QuestModal: React.FC = () => {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[60] flex items-center justify-center bg-[#18181B]/35 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto"
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-[#18181B]/35 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto overscroll-contain"
         onClick={closeQuestModal}
       >
         <motion.div

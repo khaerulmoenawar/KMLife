@@ -210,7 +210,7 @@ export function SlideOverDrawers() {
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 space-y-4">
               {/* STATS BREAKDOWN */}
               {activeDrawer === 'stats' && activeRun && (
                 <div className="space-y-3.5">

@@ -143,7 +143,7 @@ export function LifeShortcutsModals({ life, lang, onRequestNewLife }: Props) {
         initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[88dvh] overflow-y-auto rounded-3xl border-[1.5px] border-[#E8E4DC] bg-white p-5 sm:p-6 shadow-2xl"
+        className="w-full max-w-xl max-h-[88dvh] overflow-y-auto overscroll-contain rounded-3xl border-[1.5px] border-[#E8E4DC] bg-white p-5 sm:p-6 shadow-2xl"
       >
         <div className="mb-4 flex items-center justify-between border-b border-[#F4F1EA] pb-3">
           <h3 className="flex items-center gap-2 font-display text-lg font-extrabold text-[#18181B]">
